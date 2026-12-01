@@ -41,6 +41,7 @@ import { CashflowChart } from './components/CashflowChart';
 import { ConfirmActionModal } from './components/ConfirmActionModal';
 import { CurrencyInput } from './components/CurrencyInput';
 import { KwitansiModal } from './components/KwitansiModal';
+import { PlotSetoranDecision, PlotSetoranModal } from './components/PlotSetoranModal';
 import { QuickRecordModal, QuickRecordTab } from './components/QuickRecordModal';
 import {
   AngsuranAndTunggakanView,
@@ -66,6 +67,7 @@ import {
   computeMonthlyCashflowSeries,
   computeRingkasanAnggota,
   formatTanggalId,
+  IURAN_WAJIB_PER_BULAN,
   nowIsoShort,
   rupiah,
 } from './lib/financeEngine';
@@ -259,6 +261,7 @@ export default function App() {
   });
 
   const [kwitansiModalData, setKwitansiModalData] = useState<Angsuran | null>(null);
+  const [plotSetoranTarget, setPlotSetoranTarget] = useState<KonfirmasiSetoran | null>(null);
   const [memberSearch, setMemberSearch] = useState('');
 
   // Form states for Ajukan Pinjaman & Pengaturan Akun
@@ -857,6 +860,7 @@ export default function App() {
       await fn();
       const fresh = await refreshDataset(token);
       setConfirmState((prev) => ({ ...prev, isOpen: false }));
+      setPlotSetoranTarget(null);
       showToast('success', successMessage);
       if (afterRefresh) {
         await afterRefresh(fresh);
@@ -867,6 +871,7 @@ export default function App() {
         setStoredPortalToken(null);
         setNeedsGoogleAuth(true);
         setConfirmState((prev) => ({ ...prev, isOpen: false }));
+        setPlotSetoranTarget(null);
       }
       showToast(
         'error',
@@ -1846,6 +1851,216 @@ export default function App() {
     });
   };
 
+  // Eksekusi Konfirmasi & Plot Keuangan Setoran Anggota oleh Administrator / Bendahara
+  const handleExecutePlotSetoran = (
+    item: KonfirmasiSetoran,
+    decision: PlotSetoranDecision
+  ) => {
+    if (item.status !== 'Menunggu') return;
+    const namaAnggota = memberNameLookup.get(item.idAnggota) || item.idAnggota;
+    const petugas = sessionUser?.nama || 'Admin';
+    const { nominalSimpanan, nominalAngsuran, targetLoan } = decision;
+
+    if (nominalSimpanan + nominalAngsuran !== item.jumlah) {
+      showToast('error', 'Total plot Simpanan + Angsuran harus sama dengan nominal transfer.');
+      return;
+    }
+
+    if (nominalAngsuran <= 0 || !targetLoan) {
+      const idKasMasuk = 'KM-' + Date.now();
+      const keteranganGabungan = [item.metodeBayar, item.keterangan]
+        .filter(Boolean)
+        .join(' · ');
+      const now = nowIsoShort();
+      void runConfirmedMutation(
+        async () => {
+          const token = getActiveSheetToken()!;
+          await updateRowValues(
+            activeSpreadsheetId,
+            token,
+            'KonfirmasiSetoran',
+            item.rowIndex,
+            [
+              item.idSetoran,
+              item.tanggal,
+              item.idAnggota,
+              'Simpanan',
+              '',
+              item.jumlah,
+              item.metodeBayar,
+              item.keterangan,
+              'Dikonfirmasi',
+              petugas,
+              item.jumlah,
+              0,
+            ]
+          );
+          await appendRow(activeSpreadsheetId, token, 'KasMasuk', [
+            idKasMasuk,
+            now,
+            item.idAnggota,
+            'Simpanan',
+            item.jumlah,
+            keteranganGabungan || `Setoran terkonfirmasi (${item.idSetoran})`,
+            petugas,
+          ]);
+        },
+        `Setoran simpanan ${namaAnggota} (${rupiah(item.jumlah)}) berhasil dikonfirmasi & dicatat.`,
+        async (fresh) => {
+          await notifyWhatsAppGroupForMutasi({
+            arah: 'MASUK',
+            jenis: 'Simpanan',
+            jumlah: item.jumlah,
+            tanggal: now,
+            idAnggota: item.idAnggota,
+            keterangan: keteranganGabungan || `Konfirmasi setoran ${item.idSetoran}`,
+            latestDataset: fresh,
+          });
+        }
+      );
+      return;
+    }
+
+    const linkedLoan =
+      dataset?.pinjaman.find((p) => p.idPinjaman === targetLoan.idPinjaman) || targetLoan;
+    if (linkedLoan.status !== 'Berjalan' || linkedLoan.sisa <= 0) {
+      showToast(
+        'error',
+        `Pinjaman ${linkedLoan.idPinjaman} sudah berstatus ${linkedLoan.status}.`
+      );
+      return;
+    }
+    if (nominalAngsuran > linkedLoan.sisa) {
+      showToast(
+        'error',
+        `Plot angsuran (${rupiah(nominalAngsuran)}) melebihi sisa pinjaman ${linkedLoan.idPinjaman} (${rupiah(linkedLoan.sisa)}).`
+      );
+      return;
+    }
+
+    const isSplitWithSimpanan = nominalSimpanan > 0;
+    const jenisFinal: KonfirmasiSetoran['jenisSetoran'] = isSplitWithSimpanan
+      ? 'Gabungan'
+      : 'Angsuran';
+    const existingCount = (dataset?.angsuran || []).filter(
+      (a) => a.idPinjaman === linkedLoan.idPinjaman
+    ).length;
+    const angsuranKe = existingCount + 1;
+    const totalBaru = linkedLoan.totalDibayar + nominalAngsuran;
+    const sisaBaru = Math.max(linkedLoan.sisa - nominalAngsuran, 0);
+    const statusBaru = sisaBaru <= 0 ? 'Lunas' : 'Berjalan';
+    const idAngsuran = 'ANG-' + Date.now();
+    const idKasMasukSimpanan = 'KM-' + Date.now();
+    const idKasMasukAngsuran = 'KM-' + (Date.now() + 1);
+    const keteranganGabungan = [
+      `Pembayaran pinjaman ${linkedLoan.idPinjaman}`,
+      item.metodeBayar,
+      item.keterangan,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    const now = nowIsoShort();
+
+    void runConfirmedMutation(
+      async () => {
+        const token = getActiveSheetToken()!;
+        await updateRowValues(
+          activeSpreadsheetId,
+          token,
+          'KonfirmasiSetoran',
+          item.rowIndex,
+          [
+            item.idSetoran,
+            item.tanggal,
+            item.idAnggota,
+            jenisFinal,
+            linkedLoan.idPinjaman,
+            item.jumlah,
+            item.metodeBayar,
+            item.keterangan,
+            'Dikonfirmasi',
+            petugas,
+            nominalSimpanan,
+            nominalAngsuran,
+          ]
+        );
+        if (isSplitWithSimpanan) {
+          await appendRow(activeSpreadsheetId, token, 'KasMasuk', [
+            idKasMasukSimpanan,
+            now,
+            item.idAnggota,
+            'Simpanan',
+            nominalSimpanan,
+            [item.metodeBayar, item.keterangan || `Plot simpanan (${item.idSetoran})`]
+              .filter(Boolean)
+              .join(' · '),
+            petugas,
+          ]);
+        }
+        await updateRowValues(activeSpreadsheetId, token, 'Pinjaman', linkedLoan.rowIndex, [
+          linkedLoan.idPinjaman,
+          linkedLoan.tanggal,
+          linkedLoan.idAnggota,
+          linkedLoan.jumlah,
+          linkedLoan.tenor,
+          linkedLoan.angsuranPerBulan,
+          totalBaru,
+          sisaBaru,
+          statusBaru,
+        ]);
+        await appendRow(activeSpreadsheetId, token, 'Angsuran', [
+          idAngsuran,
+          now,
+          linkedLoan.idPinjaman,
+          linkedLoan.idAnggota,
+          angsuranKe,
+          nominalAngsuran,
+          sisaBaru,
+          petugas,
+        ]);
+        await appendRow(activeSpreadsheetId, token, 'KasMasuk', [
+          idKasMasukAngsuran,
+          now,
+          linkedLoan.idAnggota,
+          'Angsuran',
+          nominalAngsuran,
+          keteranganGabungan,
+          petugas,
+        ]);
+
+        setKwitansiModalData({
+          idAngsuran,
+          tanggal: now,
+          idPinjaman: linkedLoan.idPinjaman,
+          idAnggota: linkedLoan.idAnggota,
+          angsuranKe,
+          jumlah: nominalAngsuran,
+          sisa: sisaBaru,
+          user: petugas,
+          rowIndex: 0,
+        });
+      },
+      isSplitWithSimpanan
+        ? `Plot setoran ${namaAnggota} berhasil di-ACC: Simpanan ${rupiah(nominalSimpanan)} + Pelunasan ${linkedLoan.idPinjaman} ${rupiah(nominalAngsuran)}.`
+        : `Setoran ${namaAnggota} (${rupiah(nominalAngsuran)}) berhasil diplot ke ${linkedLoan.idPinjaman} (${statusBaru}).`,
+      async (fresh) => {
+        await notifyWhatsAppGroupForMutasi({
+          arah: 'MASUK',
+          jenis: isSplitWithSimpanan
+            ? `Iuran + Angsuran Ke-${angsuranKe}`
+            : `Angsuran Ke-${angsuranKe}`,
+          jumlah: item.jumlah,
+          tanggal: now,
+          idAnggota: linkedLoan.idAnggota,
+          keterangan: isSplitWithSimpanan
+            ? `Simpanan ${rupiah(nominalSimpanan)} + Angsuran ${rupiah(nominalAngsuran)} · ${linkedLoan.idPinjaman} (Sisa: ${rupiah(sisaBaru)})`
+            : `${keteranganGabungan} (Sisa: ${rupiah(sisaBaru)})`,
+          latestDataset: fresh,
+        });
+      }
+    );
+  };
+
   // Konfirmasi (ACC) Setoran Anggota oleh Administrator / Bendahara
   const handleKonfirmasiSetoran = (item: KonfirmasiSetoran) => {
     if (item.status !== 'Menunggu') return;
@@ -1853,6 +2068,14 @@ export default function App() {
     const petugas = sessionUser?.nama || 'Admin';
 
     if (item.jenisSetoran === 'Simpanan') {
+      const hasAnyActiveLoan = (dataset?.pinjaman || []).some(
+        (p) => p.status === 'Berjalan' && p.sisa > 0
+      );
+      if (item.jumlah > IURAN_WAJIB_PER_BULAN || hasAnyActiveLoan) {
+        setPlotSetoranTarget(item);
+        return;
+      }
+
       const idKasMasuk = 'KM-' + Date.now();
       const keteranganGabungan = [item.metodeBayar, item.keterangan]
         .filter(Boolean)
@@ -1921,26 +2144,25 @@ export default function App() {
       return;
     }
 
-    // Jenis Setoran: Angsuran atau Gabungan (Simpanan + Angsuran)
+    if (item.jenisSetoran === 'Gabungan') {
+      setPlotSetoranTarget(item);
+      return;
+    }
+
+    // Jenis Setoran: Angsuran
     const linkedLoan = dataset?.pinjaman.find((p) => p.idPinjaman === item.idPinjaman);
-    if (!linkedLoan) {
-      showToast('error', `Data pinjaman ${item.idPinjaman} tidak ditemukan.`);
-      return;
-    }
-    if (linkedLoan.status !== 'Berjalan' || linkedLoan.sisa <= 0) {
-      showToast(
-        'error',
-        `Pinjaman ${linkedLoan.idPinjaman} sudah berstatus ${linkedLoan.status}. Tolak setoran ini agar tidak tercatat ganda.`
-      );
+    if (!linkedLoan || linkedLoan.status !== 'Berjalan' || linkedLoan.sisa <= 0) {
+      setPlotSetoranTarget(item);
       return;
     }
 
-    const isGabungan = item.jenisSetoran === 'Gabungan';
-    const nominalSimpanan = isGabungan ? item.jumlahSimpanan : 0;
-    const nominalAngsuran = isGabungan ? item.jumlahAngsuran : item.jumlah;
-
-    if (nominalAngsuran <= 0 || (isGabungan && nominalSimpanan <= 0)) {
-      showToast('error', 'Rincian nominal simpanan/angsuran tidak valid.');
+    const nominalAngsuran = item.jumlah;
+    if (nominalAngsuran <= 0) {
+      showToast('error', 'Nominal angsuran tidak valid.');
+      return;
+    }
+    if (nominalAngsuran > linkedLoan.sisa) {
+      setPlotSetoranTarget(item);
       return;
     }
 
@@ -1952,7 +2174,6 @@ export default function App() {
     const sisaBaru = Math.max(linkedLoan.sisa - nominalAngsuran, 0);
     const statusBaru = sisaBaru <= 0 ? 'Lunas' : 'Berjalan';
     const idAngsuran = 'ANG-' + Date.now();
-    const idKasMasukSimpanan = 'KM-' + Date.now();
     const idKasMasukAngsuran = 'KM-' + (Date.now() + 1);
     const keteranganGabungan = [
       `Pembayaran pinjaman ${linkedLoan.idPinjaman}`,
@@ -1963,24 +2184,15 @@ export default function App() {
       .join(' · ');
 
     openConfirm({
-      title: isGabungan
-        ? 'Konfirmasi & Catat Setoran Gabungan (1x Transfer)?'
-        : 'Konfirmasi & Catat Pembayaran Angsuran?',
-      description: isGabungan
-        ? 'Menyetujui setoran ini akan mencatat Simpanan ke KasMasuk, memperbarui Pinjaman, serta mencatat Angsuran dan KasMasuk secara otomatis.'
-        : 'Menyetujui setoran ini akan memperbarui Pinjaman, mencatat Angsuran baru, dan menambah KasMasuk.',
+      title: 'Konfirmasi & Catat Pembayaran Angsuran?',
+      description:
+        'Menyetujui setoran ini akan memperbarui Pinjaman, mencatat Angsuran baru, dan menambah KasMasuk.',
       details: [
         `Anggota: ${namaAnggota} (${linkedLoan.idPinjaman})`,
-        ...(isGabungan
-          ? [
-              `Total Transfer: ${rupiah(item.jumlah)}`,
-              `Masuk Simpanan: ${rupiah(nominalSimpanan)}`,
-            ]
-          : []),
         `Masuk Angsuran: ${rupiah(nominalAngsuran)} (Angsuran ke-${angsuranKe})`,
         `Sisa Setelah Konfirmasi: ${rupiah(sisaBaru)} (${statusBaru})`,
       ],
-      confirmLabel: isGabungan ? 'Ya, Konfirmasi Gabungan' : 'Ya, Konfirmasi Angsuran',
+      confirmLabel: 'Ya, Konfirmasi Angsuran',
       onConfirm: () => {
         const now = nowIsoShort();
         return runConfirmedMutation(
@@ -2002,23 +2214,10 @@ export default function App() {
                 item.keterangan,
                 'Dikonfirmasi',
                 petugas,
-                nominalSimpanan,
+                0,
                 nominalAngsuran,
               ]
             );
-            if (isGabungan && nominalSimpanan > 0) {
-              await appendRow(activeSpreadsheetId, token, 'KasMasuk', [
-                idKasMasukSimpanan,
-                now,
-                item.idAnggota,
-                'Simpanan',
-                nominalSimpanan,
-                [item.metodeBayar, item.keterangan || `Iuran gabungan (${item.idSetoran})`]
-                  .filter(Boolean)
-                  .join(' · '),
-                petugas,
-              ]);
-            }
             await updateRowValues(activeSpreadsheetId, token, 'Pinjaman', linkedLoan.rowIndex, [
               linkedLoan.idPinjaman,
               linkedLoan.tanggal,
@@ -2062,21 +2261,15 @@ export default function App() {
               rowIndex: 0,
             });
           },
-          isGabungan
-            ? `Setoran gabungan ${namaAnggota} (${rupiah(item.jumlah)}) berhasil dikonfirmasi & dipisah ke Simpanan + Angsuran.`
-            : `Pembayaran angsuran ${namaAnggota} (${rupiah(nominalAngsuran)}) berhasil dikonfirmasi & kwitansi siap.`,
+          `Pembayaran angsuran ${namaAnggota} (${rupiah(nominalAngsuran)}) berhasil dikonfirmasi & kwitansi siap.`,
           async (fresh) => {
             await notifyWhatsAppGroupForMutasi({
               arah: 'MASUK',
-              jenis: isGabungan
-                ? `Iuran + Angsuran Ke-${angsuranKe}`
-                : `Angsuran Ke-${angsuranKe}`,
+              jenis: `Angsuran Ke-${angsuranKe}`,
               jumlah: item.jumlah,
               tanggal: now,
               idAnggota: linkedLoan.idAnggota,
-              keterangan: isGabungan
-                ? `Simpanan ${rupiah(nominalSimpanan)} + Angsuran ${rupiah(nominalAngsuran)} · ${linkedLoan.idPinjaman} (Sisa: ${rupiah(sisaBaru)})`
-                : `${keteranganGabungan} (Sisa: ${rupiah(sisaBaru)})`,
+              keterangan: `${keteranganGabungan} (Sisa: ${rupiah(sisaBaru)})`,
               latestDataset: fresh,
             });
           }
@@ -3117,6 +3310,12 @@ export default function App() {
                                     ? `Angsuran (${item.idPinjaman})`
                                     : 'Iuran / Simpanan'}
                               </span>
+                              {item.jenisSetoran === 'Simpanan' &&
+                                item.jumlah > IURAN_WAJIB_PER_BULAN && (
+                                  <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                                    &gt; 100rb · Bisa Plot Pinjaman
+                                  </span>
+                                )}
                               <span className="text-[11px] text-slate-500">
                                 {formatTanggalId(item.tanggal)} · {item.metodeBayar}
                               </span>
@@ -3144,7 +3343,10 @@ export default function App() {
                               className="inline-flex items-center gap-1.5 rounded-xl bg-[#1E5B2A] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#154620]"
                             >
                               <CheckCircle2 className="h-3.5 w-3.5" />
-                              ACC
+                              {item.jenisSetoran === 'Simpanan' &&
+                              item.jumlah > IURAN_WAJIB_PER_BULAN
+                                ? 'ACC & Atur Plot'
+                                : 'ACC'}
                             </button>
                             <button
                               type="button"
@@ -4269,6 +4471,16 @@ export default function App() {
         state={confirmState}
         isSubmitting={isMutating}
         onClose={closeConfirm}
+      />
+
+      <PlotSetoranModal
+        item={plotSetoranTarget}
+        dataset={dataset}
+        isSubmitting={isMutating}
+        onClose={() => {
+          if (!isMutating) setPlotSetoranTarget(null);
+        }}
+        onConfirmPlot={handleExecutePlotSetoran}
       />
 
       <KwitansiModal

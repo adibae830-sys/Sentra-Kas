@@ -983,6 +983,14 @@ export const KonfirmasiSetoranView: React.FC<KonfirmasiSetoranViewProps> = ({
                     </p>
                   )}
 
+                  {item.status === 'Menunggu' &&
+                    item.jenisSetoran === 'Simpanan' &&
+                    item.jumlah > IURAN_WAJIB_PER_BULAN && (
+                      <p className="mt-1.5 inline-flex rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-900">
+                        &gt; 100rb · Bisa diplot ke pelunasan pinjaman saat ACC
+                      </p>
+                    )}
+
                   <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-200/70 pt-2.5">
                     {item.status === 'Menunggu' ? (
                       <div className="flex w-full gap-2">
@@ -992,7 +1000,10 @@ export const KonfirmasiSetoranView: React.FC<KonfirmasiSetoranViewProps> = ({
                           className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-[#1E5B2A] px-3 py-2 text-xs font-semibold text-white hover:bg-[#154620]"
                         >
                           <Check className="h-3.5 w-3.5" />
-                          Konfirmasi (ACC)
+                          {item.jenisSetoran === 'Simpanan' &&
+                          item.jumlah > IURAN_WAJIB_PER_BULAN
+                            ? 'ACC & Atur Plot'
+                            : 'Konfirmasi (ACC)'}
                         </button>
                         <button
                           type="button"
@@ -1077,6 +1088,13 @@ export const KonfirmasiSetoranView: React.FC<KonfirmasiSetoranViewProps> = ({
                             Simpanan {rupiah(item.jumlahSimpanan)} + Angsuran {rupiah(item.jumlahAngsuran)}
                           </p>
                         )}
+                        {item.status === 'Menunggu' &&
+                          item.jenisSetoran === 'Simpanan' &&
+                          item.jumlah > IURAN_WAJIB_PER_BULAN && (
+                            <p className="mt-0.5 text-[11px] font-semibold text-amber-800">
+                              &gt; 100rb · Bisa diplot ke pinjaman
+                            </p>
+                          )}
                         {item.idPinjaman && (
                           <p className="mt-0.5 font-mono text-[11px] text-slate-500">
                             {item.idPinjaman}
@@ -1120,7 +1138,10 @@ export const KonfirmasiSetoranView: React.FC<KonfirmasiSetoranViewProps> = ({
                               className="inline-flex items-center gap-1 rounded-lg bg-[#1E5B2A] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#154620]"
                             >
                               <Check className="h-3.5 w-3.5" />
-                              Konfirmasi
+                              {item.jenisSetoran === 'Simpanan' &&
+                              item.jumlah > IURAN_WAJIB_PER_BULAN
+                                ? 'ACC & Atur Plot'
+                                : 'Konfirmasi'}
                             </button>
                             <button
                               type="button"
