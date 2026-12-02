@@ -109,6 +109,34 @@ export interface KonfirmasiSetoran {
   rowIndex: number;
 }
 
+export interface PembiayaanNonAnggota {
+  idPembiayaan: string;
+  tanggal: string;
+  namaPemohon: string;
+  nohp: string;
+  namaBarang: string;
+  hargaBarang: number;
+  marginPersen: number;
+  totalPembiayaan: number;
+  tenor: number;
+  totalDibayar: number;
+  sisa: number;
+  status: string;
+  rowIndex: number;
+}
+
+export interface AngsuranNonAnggota {
+  idAngsuran: string;
+  tanggal: string;
+  idPembiayaan: string;
+  namaPemohon: string;
+  angsuranKe: number;
+  jumlah: number;
+  sisa: number;
+  user: string;
+  rowIndex: number;
+}
+
 export interface FinanceDataset {
   spreadsheetTitle: string;
   spreadsheetId: string;
@@ -123,6 +151,8 @@ export interface FinanceDataset {
   laporanBulanan: LaporanBulanan[];
   logWhatsApp: LogWhatsApp[];
   konfirmasiSetoran: KonfirmasiSetoran[];
+  pembiayaanNonAnggota: PembiayaanNonAnggota[];
+  angsuranNonAnggota: AngsuranNonAnggota[];
 }
 
 export interface MemberSummary {

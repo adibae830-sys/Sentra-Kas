@@ -1,6 +1,7 @@
 import {
   Anggota,
   Angsuran,
+  AngsuranNonAnggota,
   AppUser,
   FinanceDataset,
   KasKeluar,
@@ -8,6 +9,7 @@ import {
   KonfirmasiSetoran,
   LaporanBulanan,
   LogWhatsApp,
+  PembiayaanNonAnggota,
   Pinjaman,
   RoleType,
 } from '../types/finance';
@@ -76,6 +78,30 @@ export const STRUKTUR_SHEET: Record<string, string[]> = {
     'DiprosesOleh',
     'JumlahSimpanan',
     'JumlahAngsuran',
+  ],
+  PembiayaanNonAnggota: [
+    'IdPembiayaan',
+    'Tanggal',
+    'NamaPemohon',
+    'NoHP',
+    'NamaBarang',
+    'HargaBarang',
+    'MarginPersen',
+    'TotalPembiayaan',
+    'Tenor',
+    'TotalDibayar',
+    'Sisa',
+    'Status',
+  ],
+  AngsuranNonAnggota: [
+    'IdAngsuran',
+    'Tanggal',
+    'IdPembiayaan',
+    'NamaPemohon',
+    'AngsuranKe',
+    'Jumlah',
+    'Sisa',
+    'User',
   ],
 };
 
@@ -341,6 +367,8 @@ export async function loadAllFinanceData(
       laporanBulanan: [],
       logWhatsApp: [],
       konfirmasiSetoran: [],
+      pembiayaanNonAnggota: [],
+      angsuranNonAnggota: [],
     };
   }
 
@@ -518,6 +546,40 @@ export async function loadAllFinanceData(
     })
     .filter((item) => item.idSetoran !== '');
 
+  const pembiayaanNonAnggota: PembiayaanNonAnggota[] = (tabRows['PembiayaanNonAnggota'] || [])
+    .slice(1)
+    .map((r, idx) => ({
+      idPembiayaan: String(r[0] || '').trim(),
+      tanggal: String(r[1] || '').trim(),
+      namaPemohon: String(r[2] || '').trim(),
+      nohp: String(r[3] || '').trim(),
+      namaBarang: String(r[4] || '').trim(),
+      hargaBarang: toNumber(r[5]),
+      marginPersen: toNumber(r[6]) || 20,
+      totalPembiayaan: toNumber(r[7]),
+      tenor: Math.max(toNumber(r[8]), 1),
+      totalDibayar: toNumber(r[9]),
+      sisa: toNumber(r[10]),
+      status: String(r[11] || 'Menunggu').trim(),
+      rowIndex: idx + 2,
+    }))
+    .filter((item) => item.idPembiayaan !== '');
+
+  const angsuranNonAnggota: AngsuranNonAnggota[] = (tabRows['AngsuranNonAnggota'] || [])
+    .slice(1)
+    .map((r, idx) => ({
+      idAngsuran: String(r[0] || '').trim(),
+      tanggal: String(r[1] || '').trim(),
+      idPembiayaan: String(r[2] || '').trim(),
+      namaPemohon: String(r[3] || '').trim(),
+      angsuranKe: toNumber(r[4]),
+      jumlah: toNumber(r[5]),
+      sisa: toNumber(r[6]),
+      user: String(r[7] || '').trim(),
+      rowIndex: idx + 2,
+    }))
+    .filter((item) => item.idAngsuran !== '');
+
   return {
     spreadsheetTitle: meta.title,
     spreadsheetId,
@@ -532,6 +594,8 @@ export async function loadAllFinanceData(
     laporanBulanan,
     logWhatsApp,
     konfirmasiSetoran,
+    pembiayaanNonAnggota,
+    angsuranNonAnggota,
   };
 }
 

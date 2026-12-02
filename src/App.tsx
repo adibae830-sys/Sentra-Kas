@@ -31,6 +31,7 @@ import {
   Settings,
   Share2,
   ShieldCheck,
+  ShoppingBag,
   Users,
   Wallet,
   X,
@@ -54,6 +55,7 @@ import {
 } from './components/MembersAndLedgerViews';
 import { MonthlyReportView } from './components/MonthlyReportView';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
+import { PembiayaanNonAnggotaView } from './components/PembiayaanNonAnggotaView';
 import {
   KonfirmasiSetoranView,
   SetorAnggotaView,
@@ -105,6 +107,7 @@ import {
   KasKeluar,
   KasMasuk,
   KonfirmasiSetoran,
+  PembiayaanNonAnggota,
   Pinjaman,
 } from './types/finance';
 
@@ -116,6 +119,7 @@ type PageId =
   | 'kasKeluar'
   | 'pinjaman'
   | 'angsuran'
+  | 'pembiayaanNonAnggota'
   | 'konfirmasiSetoran'
   | 'anggotaSaya'
   | 'setorSaya'
@@ -2322,6 +2326,327 @@ export default function App() {
     });
   };
 
+  // Pembiayaan Barang Non-Anggota (Khusus Administrator)
+  const handleCreatePembiayaanNonAnggota = (payload: {
+    namaPemohon: string;
+    nohp: string;
+    namaBarang: string;
+    hargaBarang: number;
+    marginPersen: number;
+    tenor: number;
+    langsungAcc: boolean;
+    catatKasKeluar: boolean;
+  }) => {
+    if (sessionUser?.role !== 'Administrator') return;
+    const nominalMargin = Math.round((payload.hargaBarang * payload.marginPersen) / 100);
+    const totalPembiayaan = payload.hargaBarang + nominalMargin;
+    const idPembiayaan = 'PBN-' + Date.now();
+    const now = nowIsoShort();
+    const statusAwal = payload.langsungAcc ? 'Berjalan' : 'Menunggu';
+    const petugas = sessionUser.nama || 'Administrator';
+
+    openConfirm({
+      title: payload.langsungAcc
+        ? 'ACC & Cairkan Pembiayaan Barang?'
+        : 'Simpan Pengajuan Pembiayaan Non-Anggota?',
+      description: payload.langsungAcc
+        ? 'Mencatat kontrak pembiayaan berstatus Berjalan' +
+          (payload.catatKasKeluar
+            ? ' serta mencatat modal pembelian barang ke tab KasKeluar.'
+            : '.')
+        : 'Menyimpan pengajuan pembiayaan barang ke sheet PembiayaanNonAnggota dengan status Menunggu.',
+      details: [
+        `Pemohon: ${payload.namaPemohon} (${idPembiayaan})`,
+        `Barang: ${payload.namaBarang}`,
+        `Modal Beli: ${rupiah(payload.hargaBarang)} + Margin ${payload.marginPersen}% (${rupiah(nominalMargin)})`,
+        `Total Pembiayaan: ${rupiah(totalPembiayaan)} (${payload.tenor} bulan)`,
+        ...(payload.langsungAcc && payload.catatKasKeluar
+          ? [`KasKeluar otomatis: ${rupiah(payload.hargaBarang)}`]
+          : []),
+      ],
+      confirmLabel: payload.langsungAcc ? 'ACC & Cairkan' : 'Simpan Pengajuan',
+      onConfirm: () =>
+        runConfirmedMutation(
+          async () => {
+            const token = getActiveSheetToken()!;
+            if (
+              !isPortalToken(token) &&
+              (!dataset?.availableTabs.includes('PembiayaanNonAnggota') ||
+                !dataset?.availableTabs.includes('AngsuranNonAnggota'))
+            ) {
+              await ensureDatabaseStructure(activeSpreadsheetId, token, {
+                includeReportingTabs: true,
+              });
+            }
+            await appendRow(activeSpreadsheetId, token, 'PembiayaanNonAnggota', [
+              idPembiayaan,
+              now,
+              payload.namaPemohon,
+              payload.nohp,
+              payload.namaBarang,
+              payload.hargaBarang,
+              payload.marginPersen,
+              totalPembiayaan,
+              payload.tenor,
+              0,
+              totalPembiayaan,
+              statusAwal,
+            ]);
+            if (payload.langsungAcc && payload.catatKasKeluar) {
+              await appendRow(activeSpreadsheetId, token, 'KasKeluar', [
+                'KK-' + Date.now(),
+                now,
+                'Pembiayaan Barang Non-Anggota',
+                payload.hargaBarang,
+                `${idPembiayaan} · ${payload.namaPemohon} · ${payload.namaBarang}`,
+                petugas,
+              ]);
+            }
+          },
+          payload.langsungAcc
+            ? `Pembiayaan barang ${idPembiayaan} untuk ${payload.namaPemohon} berhasil di-ACC.`
+            : `Pengajuan ${idPembiayaan} berhasil disimpan sebagai Menunggu.`,
+          async (fresh) => {
+            if (payload.langsungAcc && payload.catatKasKeluar) {
+              await notifyWhatsAppGroupForMutasi({
+                arah: 'KELUAR',
+                jenis: 'Pembiayaan Barang Non-Anggota',
+                jumlah: payload.hargaBarang,
+                tanggal: now,
+                keterangan: `${idPembiayaan} · ${payload.namaPemohon} · ${payload.namaBarang}`,
+                latestDataset: fresh,
+              });
+            }
+          }
+        ),
+    });
+  };
+
+  const handleAccPembiayaanNonAnggota = (
+    item: PembiayaanNonAnggota,
+    catatKasKeluar: boolean
+  ) => {
+    if (sessionUser?.role !== 'Administrator') return;
+    const now = nowIsoShort();
+    const petugas = sessionUser.nama || 'Administrator';
+    openConfirm({
+      title: `ACC Pembiayaan ${item.idPembiayaan}?`,
+      description: catatKasKeluar
+        ? 'Mengubah status menjadi Berjalan dan otomatis mencatat modal pembelian barang ke KasKeluar.'
+        : 'Mengubah status menjadi Berjalan tanpa menambah catatan KasKeluar.',
+      details: [
+        `Pemohon: ${item.namaPemohon}`,
+        `Barang: ${item.namaBarang}`,
+        `Modal Beli: ${rupiah(item.hargaBarang)} · Total Jual (${item.marginPersen}%): ${rupiah(item.totalPembiayaan)}`,
+      ],
+      confirmLabel: 'ACC & Cairkan',
+      onConfirm: () =>
+        runConfirmedMutation(
+          async () => {
+            const token = getActiveSheetToken()!;
+            await updateRowValues(
+              activeSpreadsheetId,
+              token,
+              'PembiayaanNonAnggota',
+              item.rowIndex,
+              [
+                item.idPembiayaan,
+                item.tanggal,
+                item.namaPemohon,
+                item.nohp,
+                item.namaBarang,
+                item.hargaBarang,
+                item.marginPersen,
+                item.totalPembiayaan,
+                item.tenor,
+                item.totalDibayar,
+                item.sisa,
+                'Berjalan',
+              ]
+            );
+            if (catatKasKeluar) {
+              await appendRow(activeSpreadsheetId, token, 'KasKeluar', [
+                'KK-' + Date.now(),
+                now,
+                'Pembiayaan Barang Non-Anggota',
+                item.hargaBarang,
+                `${item.idPembiayaan} · ${item.namaPemohon} · ${item.namaBarang}`,
+                petugas,
+              ]);
+            }
+          },
+          `Pembiayaan ${item.idPembiayaan} disetujui & berstatus Berjalan.`,
+          async (fresh) => {
+            if (catatKasKeluar) {
+              await notifyWhatsAppGroupForMutasi({
+                arah: 'KELUAR',
+                jenis: 'Pembiayaan Barang Non-Anggota',
+                jumlah: item.hargaBarang,
+                tanggal: now,
+                keterangan: `${item.idPembiayaan} · ${item.namaPemohon} · ${item.namaBarang}`,
+                latestDataset: fresh,
+              });
+            }
+          }
+        ),
+    });
+  };
+
+  const handleTolakPembiayaanNonAnggota = (item: PembiayaanNonAnggota) => {
+    if (sessionUser?.role !== 'Administrator') return;
+    openConfirm({
+      title: `Tolak Pembiayaan ${item.idPembiayaan}?`,
+      description: 'Status pengajuan akan diubah menjadi Ditolak dan tidak mempengaruhi kas.',
+      details: [`Pemohon: ${item.namaPemohon}`, `Barang: ${item.namaBarang}`],
+      confirmLabel: 'Ya, Tolak',
+      variant: 'danger',
+      onConfirm: () =>
+        runConfirmedMutation(async () => {
+          const token = getActiveSheetToken()!;
+          await updateRowValues(
+            activeSpreadsheetId,
+            token,
+            'PembiayaanNonAnggota',
+            item.rowIndex,
+            [
+              item.idPembiayaan,
+              item.tanggal,
+              item.namaPemohon,
+              item.nohp,
+              item.namaBarang,
+              item.hargaBarang,
+              item.marginPersen,
+              item.totalPembiayaan,
+              item.tenor,
+              item.totalDibayar,
+              item.sisa,
+              'Ditolak',
+            ]
+          );
+        }, `Pembiayaan ${item.idPembiayaan} telah ditolak.`),
+    });
+  };
+
+  const handleBayarAngsuranNonAnggota = (payload: {
+    pembiayaan: PembiayaanNonAnggota;
+    jumlah: number;
+    catatKasMasuk: boolean;
+  }) => {
+    if (sessionUser?.role !== 'Administrator') return;
+    const { pembiayaan, jumlah, catatKasMasuk } = payload;
+    const now = nowIsoShort();
+    const petugas = sessionUser.nama || 'Administrator';
+    const existingCount = (dataset?.angsuranNonAnggota || []).filter(
+      (a) => a.idPembiayaan === pembiayaan.idPembiayaan
+    ).length;
+    const angsuranKe = existingCount + 1;
+    const totalDibayarBaru = pembiayaan.totalDibayar + jumlah;
+    const sisaBaru = Math.max(pembiayaan.totalPembiayaan - totalDibayarBaru, 0);
+    const statusBaru = sisaBaru <= 0 ? 'Lunas' : 'Berjalan';
+
+    openConfirm({
+      title: `Catat Cicilan Ke-${angsuranKe} Non-Anggota?`,
+      description: catatKasMasuk
+        ? 'Menyimpan cicilan ke AngsuranNonAnggota, memperbarui sisa tagihan, dan menambah saldo di KasMasuk.'
+        : 'Menyimpan cicilan ke AngsuranNonAnggota dan memperbarui sisa tagihan.',
+      details: [
+        `Pemohon: ${pembiayaan.namaPemohon} (${pembiayaan.idPembiayaan})`,
+        `Barang: ${pembiayaan.namaBarang}`,
+        `Nominal Cicilan: ${rupiah(jumlah)}`,
+        `Sisa Tagihan Baru: ${rupiah(sisaBaru)} (${statusBaru})`,
+      ],
+      confirmLabel: 'Simpan Cicilan',
+      onConfirm: () =>
+        runConfirmedMutation(
+          async () => {
+            const token = getActiveSheetToken()!;
+            if (
+              !isPortalToken(token) &&
+              (!dataset?.availableTabs.includes('PembiayaanNonAnggota') ||
+                !dataset?.availableTabs.includes('AngsuranNonAnggota'))
+            ) {
+              await ensureDatabaseStructure(activeSpreadsheetId, token, {
+                includeReportingTabs: true,
+              });
+            }
+            await appendRow(activeSpreadsheetId, token, 'AngsuranNonAnggota', [
+              'ANGN-' + Date.now(),
+              now,
+              pembiayaan.idPembiayaan,
+              pembiayaan.namaPemohon,
+              angsuranKe,
+              jumlah,
+              sisaBaru,
+              petugas,
+            ]);
+            await updateRowValues(
+              activeSpreadsheetId,
+              token,
+              'PembiayaanNonAnggota',
+              pembiayaan.rowIndex,
+              [
+                pembiayaan.idPembiayaan,
+                pembiayaan.tanggal,
+                pembiayaan.namaPemohon,
+                pembiayaan.nohp,
+                pembiayaan.namaBarang,
+                pembiayaan.hargaBarang,
+                pembiayaan.marginPersen,
+                pembiayaan.totalPembiayaan,
+                pembiayaan.tenor,
+                totalDibayarBaru,
+                sisaBaru,
+                statusBaru,
+              ]
+            );
+            if (catatKasMasuk) {
+              await appendRow(activeSpreadsheetId, token, 'KasMasuk', [
+                'KM-' + Date.now(),
+                now,
+                pembiayaan.idPembiayaan,
+                'Angsuran Non-Anggota',
+                jumlah,
+                `Cicilan ke-${angsuranKe} ${pembiayaan.namaBarang} (${pembiayaan.namaPemohon})`,
+                petugas,
+              ]);
+            }
+          },
+          `Cicilan ke-${angsuranKe} (${rupiah(jumlah)}) berhasil dicatat.`,
+          async (fresh) => {
+            if (catatKasMasuk) {
+              await notifyWhatsAppGroupForMutasi({
+                arah: 'MASUK',
+                jenis: 'Angsuran Non-Anggota',
+                jumlah,
+                tanggal: now,
+                keterangan: `Cicilan ke-${angsuranKe} ${pembiayaan.namaBarang} (${pembiayaan.namaPemohon})`,
+                latestDataset: fresh,
+              });
+            }
+          }
+        ),
+    });
+  };
+
+  const handleDeletePembiayaanNonAnggota = (item: PembiayaanNonAnggota) => {
+    if (sessionUser?.role !== 'Administrator' || !dataset) return;
+    const sheetId = dataset.sheetIds['PembiayaanNonAnggota'];
+    if (sheetId === undefined) return;
+    openConfirm({
+      title: `Hapus Data ${item.idPembiayaan}?`,
+      description:
+        'Menghapus permanen baris kontrak ini dari tab PembiayaanNonAnggota di Google Sheets.',
+      details: [`Pemohon: ${item.namaPemohon}`, `Barang: ${item.namaBarang}`],
+      confirmLabel: 'Ya, Hapus',
+      variant: 'danger',
+      onConfirm: () =>
+        runConfirmedMutation(async () => {
+          const token = getActiveSheetToken()!;
+          await deleteRow(activeSpreadsheetId, token, sheetId, item.rowIndex);
+        }, `Data pembiayaan ${item.idPembiayaan} berhasil dihapus.`),
+    });
+  };
+
   // Arsip Laporan Bulanan ke Sheet
   const handleArchiveMonthlyReport = (reportData: {
     periode: string;
@@ -2497,6 +2822,12 @@ export default function App() {
 
   const pendingSetoranCount = pendingSetoranItems.length;
 
+  const pendingNonAnggotaCount = useMemo(
+    () =>
+      (dataset?.pembiayaanNonAnggota || []).filter((p) => p.status === 'Menunggu').length,
+    [dataset]
+  );
+
   useEffect(() => {
     if (
       !sessionUser ||
@@ -2599,6 +2930,13 @@ export default function App() {
         roles: ['Administrator', 'Bendahara'],
       },
       {
+        id: 'pembiayaanNonAnggota',
+        label: 'Pembiayaan Non-Anggota',
+        icon: <ShoppingBag className="h-4 w-4" />,
+        roles: ['Administrator'],
+        badgeCount: pendingNonAnggotaCount,
+      },
+      {
         id: 'ajukanPinjaman',
         label: 'Ajukan Pinjaman',
         icon: <CreditCard className="h-4 w-4" />,
@@ -2618,7 +2956,7 @@ export default function App() {
       },
     ];
     return all.filter((item) => item.roles.includes(role));
-  }, [sessionUser, pendingSetoranCount, myPendingSetoranCount]);
+  }, [sessionUser, pendingSetoranCount, pendingNonAnggotaCount, myPendingSetoranCount]);
 
   const currentNavLabel =
     navItems.find((i) => i.id === activePage)?.label || 'Sistem Keuangan';
@@ -3641,6 +3979,17 @@ export default function App() {
               dataset={dataset}
               onKonfirmasiSetoran={handleKonfirmasiSetoran}
               onTolakSetoran={handleTolakSetoran}
+            />
+          )}
+
+          {activePage === 'pembiayaanNonAnggota' && sessionUser.role === 'Administrator' && (
+            <PembiayaanNonAnggotaView
+              dataset={dataset}
+              onCreatePembiayaan={handleCreatePembiayaanNonAnggota}
+              onAccPembiayaan={handleAccPembiayaanNonAnggota}
+              onTolakPembiayaan={handleTolakPembiayaanNonAnggota}
+              onBayarAngsuran={handleBayarAngsuranNonAnggota}
+              onDeletePembiayaan={handleDeletePembiayaanNonAnggota}
             />
           )}
 
@@ -4797,7 +5146,8 @@ export default function App() {
                 ['pinjaman', 'angsuran', 'anggota', 'knowledge', 'pengaturan', 'konfirmasiSetoran'].includes(
                   activePage
                 ) ||
-                (sessionUser.role === 'Administrator' && activePage === 'kasKeluar')
+                (sessionUser.role === 'Administrator' &&
+                  (activePage === 'kasKeluar' || activePage === 'pembiayaanNonAnggota'))
                   ? 'text-[#1E5B2A]'
                   : 'text-slate-500 active:text-slate-900'
               }`}

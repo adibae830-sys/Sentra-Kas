@@ -65,6 +65,30 @@ export const STRUKTUR_SHEET: Record<string, string[]> = {
     'JumlahSimpanan',
     'JumlahAngsuran',
   ],
+  PembiayaanNonAnggota: [
+    'IdPembiayaan',
+    'Tanggal',
+    'NamaPemohon',
+    'NoHP',
+    'NamaBarang',
+    'HargaBarang',
+    'MarginPersen',
+    'TotalPembiayaan',
+    'Tenor',
+    'TotalDibayar',
+    'Sisa',
+    'Status',
+  ],
+  AngsuranNonAnggota: [
+    'IdAngsuran',
+    'Tanggal',
+    'IdPembiayaan',
+    'NamaPemohon',
+    'AngsuranKe',
+    'Jumlah',
+    'Sisa',
+    'User',
+  ],
 };
 
 interface ServiceAccountConfig {
@@ -323,6 +347,8 @@ export async function loadAllFinanceDataServer(spreadsheetIdInput?: string) {
       laporanBulanan: [],
       logWhatsApp: [],
       konfirmasiSetoran: [],
+      pembiayaanNonAnggota: [],
+      angsuranNonAnggota: [],
     };
   }
 
@@ -497,6 +523,40 @@ export async function loadAllFinanceDataServer(spreadsheetIdInput?: string) {
     })
     .filter((item) => item.idSetoran !== '');
 
+  const pembiayaanNonAnggota = (tabRows['PembiayaanNonAnggota'] || [])
+    .slice(1)
+    .map((r, idx) => ({
+      idPembiayaan: String(r[0] || '').trim(),
+      tanggal: String(r[1] || '').trim(),
+      namaPemohon: String(r[2] || '').trim(),
+      nohp: String(r[3] || '').trim(),
+      namaBarang: String(r[4] || '').trim(),
+      hargaBarang: toNumber(r[5]),
+      marginPersen: toNumber(r[6]) || 20,
+      totalPembiayaan: toNumber(r[7]),
+      tenor: Math.max(toNumber(r[8]), 1),
+      totalDibayar: toNumber(r[9]),
+      sisa: toNumber(r[10]),
+      status: String(r[11] || 'Menunggu').trim(),
+      rowIndex: idx + 2,
+    }))
+    .filter((item) => item.idPembiayaan !== '');
+
+  const angsuranNonAnggota = (tabRows['AngsuranNonAnggota'] || [])
+    .slice(1)
+    .map((r, idx) => ({
+      idAngsuran: String(r[0] || '').trim(),
+      tanggal: String(r[1] || '').trim(),
+      idPembiayaan: String(r[2] || '').trim(),
+      namaPemohon: String(r[3] || '').trim(),
+      angsuranKe: toNumber(r[4]),
+      jumlah: toNumber(r[5]),
+      sisa: toNumber(r[6]),
+      user: String(r[7] || '').trim(),
+      rowIndex: idx + 2,
+    }))
+    .filter((item) => item.idAngsuran !== '');
+
   return {
     spreadsheetTitle: meta.properties?.title || 'Spreadsheet Keuangan',
     spreadsheetId,
@@ -511,6 +571,8 @@ export async function loadAllFinanceDataServer(spreadsheetIdInput?: string) {
     laporanBulanan,
     logWhatsApp,
     konfirmasiSetoran,
+    pembiayaanNonAnggota,
+    angsuranNonAnggota,
   };
 }
 
@@ -518,12 +580,15 @@ export function sanitizeDatasetForPortal(
   dataset: Awaited<ReturnType<typeof loadAllFinanceDataServer>>,
   currentUser: { username: string; role: string }
 ) {
+  const isAdmin = currentUser.role === 'Administrator';
   const safeUsers = dataset.users
     .filter((u) => currentUser.role !== 'Anggota' || u.username === currentUser.username)
     .map((u) => ({ ...u, password: '' }));
   return {
     ...dataset,
     users: safeUsers,
+    pembiayaanNonAnggota: isAdmin ? dataset.pembiayaanNonAnggota : [],
+    angsuranNonAnggota: isAdmin ? dataset.angsuranNonAnggota : [],
   };
 }
 
@@ -892,8 +957,20 @@ export async function executePortalMutate(params: {
       }
     }
     if (
-      sheetName === 'KonfirmasiSetoran' &&
-      !dataset.availableTabs.includes('KonfirmasiSetoran')
+      (sheetName === 'PembiayaanNonAnggota' || sheetName === 'AngsuranNonAnggota') &&
+      currentUser.role !== 'Administrator'
+    ) {
+      return {
+        status: 403,
+        body: { error: 'Menu Pembiayaan Non-Anggota hanya dapat diakses oleh Administrator.' },
+      };
+    }
+    if (
+      (sheetName === 'KonfirmasiSetoran' && !dataset.availableTabs.includes('KonfirmasiSetoran')) ||
+      (sheetName === 'PembiayaanNonAnggota' &&
+        !dataset.availableTabs.includes('PembiayaanNonAnggota')) ||
+      (sheetName === 'AngsuranNonAnggota' &&
+        !dataset.availableTabs.includes('AngsuranNonAnggota'))
     ) {
       await ensureDatabaseStructureServer(spreadsheetId, token);
     }
@@ -912,6 +989,15 @@ export async function executePortalMutate(params: {
     if (!sheetName || rowIndex < 2 || values.length === 0) {
       return { status: 400, body: { error: 'Parameter update tidak valid.' } };
     }
+    if (
+      (sheetName === 'PembiayaanNonAnggota' || sheetName === 'AngsuranNonAnggota') &&
+      currentUser.role !== 'Administrator'
+    ) {
+      return {
+        status: 403,
+        body: { error: 'Pembaruan Pembiayaan Non-Anggota hanya untuk Administrator.' },
+      };
+    }
     await updateRowValuesServer(spreadsheetId, token, sheetName, rowIndex, values);
     return { status: 200, body: { success: true } };
   }
@@ -921,6 +1007,16 @@ export async function executePortalMutate(params: {
     const rowIndex = Number(params.rowIndex || 0);
     if (!Number.isFinite(sheetId) || rowIndex < 2) {
       return { status: 400, body: { error: 'Parameter hapus tidak valid.' } };
+    }
+    const restrictedSheetIds = [
+      dataset.sheetIds['PembiayaanNonAnggota'],
+      dataset.sheetIds['AngsuranNonAnggota'],
+    ].filter((id) => typeof id === 'number');
+    if (restrictedSheetIds.includes(sheetId) && currentUser.role !== 'Administrator') {
+      return {
+        status: 403,
+        body: { error: 'Penghapusan Pembiayaan Non-Anggota hanya untuk Administrator.' },
+      };
     }
     await deleteRowServer(spreadsheetId, token, sheetId, rowIndex);
     return { status: 200, body: { success: true } };
