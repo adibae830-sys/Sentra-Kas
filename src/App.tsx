@@ -2618,6 +2618,45 @@ export default function App() {
     });
   };
 
+  const handleUpdatePembiayaanNonAnggota = (updated: PembiayaanNonAnggota) => {
+    if (sessionUser?.role !== 'Administrator') return;
+    openConfirm({
+      title: `Simpan Perubahan ${updated.idPembiayaan}?`,
+      description:
+        'Memperbarui rincian pengajuan non-anggota (nama, barang, modal beli, margin, dan tenor) sebelum ACC.',
+      details: [
+        `Pemohon: ${updated.namaPemohon} · WA: ${updated.nohp || '-'}`,
+        `Barang: ${updated.namaBarang}`,
+        `Modal: ${rupiah(updated.hargaBarang)} · Margin ${updated.marginPersen}% · Total Jual: ${rupiah(updated.totalPembiayaan)} (${updated.tenor} bln)`,
+      ],
+      confirmLabel: 'Simpan Perubahan',
+      onConfirm: () =>
+        runConfirmedMutation(async () => {
+          const token = getActiveSheetToken()!;
+          await updateRowValues(
+            activeSpreadsheetId,
+            token,
+            'PembiayaanNonAnggota',
+            updated.rowIndex,
+            [
+              updated.idPembiayaan,
+              updated.tanggal,
+              updated.namaPemohon,
+              updated.nohp,
+              updated.namaBarang,
+              updated.hargaBarang,
+              updated.marginPersen,
+              updated.totalPembiayaan,
+              updated.tenor,
+              updated.totalDibayar,
+              updated.sisa,
+              updated.status,
+            ]
+          );
+        }, `Pengajuan ${updated.idPembiayaan} berhasil diperbarui.`),
+    });
+  };
+
   const handleTolakPembiayaanNonAnggota = (item: PembiayaanNonAnggota) => {
     if (sessionUser?.role !== 'Administrator') return;
     openConfirm({
@@ -4300,6 +4339,7 @@ export default function App() {
               dataset={dataset}
               onCreatePembiayaan={handleCreatePembiayaanNonAnggota}
               onAccPembiayaan={handleAccPembiayaanNonAnggota}
+              onUpdatePembiayaan={handleUpdatePembiayaanNonAnggota}
               onTolakPembiayaan={handleTolakPembiayaanNonAnggota}
               onBayarAngsuran={handleBayarAngsuranNonAnggota}
               onAccKonfirmasiCicilan={handleAccKonfirmasiNonAnggota}

@@ -6,6 +6,7 @@ import {
   CreditCard,
   Lock,
   MessageCircle,
+  Pencil,
   Search,
   ShoppingBag,
   Trash2,
@@ -32,6 +33,7 @@ interface PembiayaanNonAnggotaViewProps {
     catatKasKeluar: boolean;
   }) => void;
   onAccPembiayaan: (item: PembiayaanNonAnggota, catatKasKeluar: boolean) => void;
+  onUpdatePembiayaan: (updated: PembiayaanNonAnggota) => void;
   onTolakPembiayaan: (item: PembiayaanNonAnggota) => void;
   onBayarAngsuran: (payload: {
     pembiayaan: PembiayaanNonAnggota;
@@ -47,6 +49,7 @@ export const PembiayaanNonAnggotaView: React.FC<PembiayaanNonAnggotaViewProps> =
   dataset,
   onCreatePembiayaan,
   onAccPembiayaan,
+  onUpdatePembiayaan,
   onTolakPembiayaan,
   onBayarAngsuran,
   onAccKonfirmasiCicilan,
@@ -70,6 +73,13 @@ export const PembiayaanNonAnggotaView: React.FC<PembiayaanNonAnggotaViewProps> =
   const [payTarget, setPayTarget] = useState<PembiayaanNonAnggota | null>(null);
   const [payAmount, setPayAmount] = useState('');
   const [payCatatKasMasuk, setPayCatatKasMasuk] = useState(true);
+  const [editTarget, setEditTarget] = useState<PembiayaanNonAnggota | null>(null);
+  const [editNama, setEditNama] = useState('');
+  const [editNohp, setEditNohp] = useState('');
+  const [editBarang, setEditBarang] = useState('');
+  const [editHarga, setEditHarga] = useState('');
+  const [editMargin, setEditMargin] = useState('20');
+  const [editTenor, setEditTenor] = useState('6');
   const [accKonfirmasiCatatKas, setAccKonfirmasiCatatKas] = useState(true);
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedCekLink, setCopiedCekLink] = useState(false);
@@ -179,6 +189,24 @@ export const PembiayaanNonAnggotaView: React.FC<PembiayaanNonAnggotaViewProps> =
     setPayAmount(String(Math.min(cicilan || item.sisa, item.sisa)));
     setPayCatatKasMasuk(true);
   };
+
+  const openEditModal = (item: PembiayaanNonAnggota) => {
+    setEditTarget(item);
+    setEditNama(item.namaPemohon);
+    setEditNohp(item.nohp);
+    setEditBarang(item.namaBarang);
+    setEditHarga(String(item.hargaBarang));
+    setEditMargin(String(item.marginPersen));
+    setEditTenor(String(item.tenor));
+  };
+
+  const editNumericHarga = Number(editHarga) || 0;
+  const editNumericMargin = Math.max(Number(editMargin) || 0, 0);
+  const editNumericTenor = Math.max(Math.round(Number(editTenor) || 0), 1);
+  const editNominalMargin = Math.round((editNumericHarga * editNumericMargin) / 100);
+  const editTotalPembiayaan = editNumericHarga + editNominalMargin;
+  const editEstimasiCicilan =
+    editNumericTenor > 0 ? Math.round(editTotalPembiayaan / editNumericTenor) : 0;
 
   const buildWaRincianUrl = (item: PembiayaanNonAnggota) => {
     const waNum = formatNoWA(item.nohp);
@@ -676,6 +704,14 @@ export const PembiayaanNonAnggotaView: React.FC<PembiayaanNonAnggotaViewProps> =
                           <>
                             <button
                               type="button"
+                              onClick={() => openEditModal(item)}
+                              className="inline-flex items-center gap-1 rounded-xl border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                              Edit Pengajuan
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => onAccPembiayaan(item, catatKasKeluarForm)}
                               className="inline-flex items-center gap-1 rounded-xl bg-[#1E5B2A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#154620]"
                             >
@@ -896,6 +932,170 @@ export const PembiayaanNonAnggotaView: React.FC<PembiayaanNonAnggotaViewProps> =
                   className="rounded-xl bg-[#1E5B2A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#154620] disabled:opacity-50"
                 >
                   Simpan Cicilan
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Edit Pengajuan Sebelum ACC */}
+      {editTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md rounded-t-3xl border border-slate-200 bg-white p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:p-6">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h4 className="text-base font-bold text-slate-900">
+                  Edit Pengajuan Sebelum ACC
+                </h4>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  {editTarget.idPembiayaan} · Sesuaikan harga modal, margin, atau tenor sebelum disetujui.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditTarget(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!editNama.trim() || !editBarang.trim() || editNumericHarga <= 0) return;
+                onUpdatePembiayaan({
+                  ...editTarget,
+                  namaPemohon: editNama.trim(),
+                  nohp: editNohp.trim(),
+                  namaBarang: editBarang.trim(),
+                  hargaBarang: editNumericHarga,
+                  marginPersen: editNumericMargin,
+                  totalPembiayaan: editTotalPembiayaan,
+                  tenor: editNumericTenor,
+                  sisa: Math.max(editTotalPembiayaan - editTarget.totalDibayar, 0),
+                });
+                setEditTarget(null);
+              }}
+              className="mt-4 space-y-3"
+            >
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    Nama Pemohon
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editNama}
+                    onChange={(e) => setEditNama(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    No. HP / WhatsApp
+                  </label>
+                  <input
+                    type="tel"
+                    value={editNohp}
+                    onChange={(e) => setEditNohp(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Nama Barang
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editBarang}
+                  onChange={(e) => setEditBarang(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    Harga Beli / Modal (Rp)
+                  </label>
+                  <CurrencyInput
+                    required
+                    value={editHarga}
+                    onValueChange={(digits) => setEditHarga(digits)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    Margin (%)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.5"
+                    required
+                    value={editMargin}
+                    onChange={(e) => setEditMargin(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Tenor (Bulan)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  required
+                  value={editTenor}
+                  onChange={(e) => setEditTenor(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900"
+                />
+              </div>
+
+              {editNumericHarga > 0 && (
+                <div className="space-y-1 rounded-xl border border-emerald-200 bg-[#F4FAF5] p-3 text-xs">
+                  <div className="flex justify-between text-[#1E5B2A]">
+                    <span>Margin ({editNumericMargin}%)</span>
+                    <span className="font-mono font-bold">+ {rupiah(editNominalMargin)}</span>
+                  </div>
+                  <div className="flex justify-between font-bold text-[#103D1B]">
+                    <span>Total Jual Baru</span>
+                    <span className="font-mono">{rupiah(editTotalPembiayaan)}</span>
+                  </div>
+                  <div className="flex justify-between text-slate-600">
+                    <span>Cicilan / Bulan ({editNumericTenor}x)</span>
+                    <span className="font-mono font-semibold">{rupiah(editEstimasiCicilan)}</span>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setEditTarget(null)}
+                  className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={!editNama.trim() || !editBarang.trim() || editNumericHarga <= 0}
+                  className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                >
+                  Simpan Perubahan
                 </button>
               </div>
             </form>

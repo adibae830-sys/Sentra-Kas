@@ -470,7 +470,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                         <p className="text-center text-[11px] font-semibold text-slate-400">
                           Layanan Khusus Non-Anggota
                         </p>
-                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <div className="grid grid-cols-1 gap-2">
                           {onNonAnggotaApply && (
                             <button
                               type="button"
@@ -479,10 +479,10 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                                 setNaSuccess(null);
                                 setMode('nonAnggota');
                               }}
-                              className="flex items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-[#F4FAF5] px-3 py-2.5 text-xs font-semibold text-[#1E5B2A] transition-colors hover:bg-[#EAF4EC]"
+                              className="flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-3.5 py-2.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-700"
                             >
-                              <ShoppingBag className="h-3.5 w-3.5 shrink-0" />
-                              Ajukan Barang
+                              <ShoppingBag className="h-4 w-4 shrink-0" />
+                              Ajukan Pembiayaan Pembelian
                             </button>
                           )}
                           {onNonAnggotaCheck && (
@@ -494,9 +494,9 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                                 setPaySuccessId(null);
                                 setMode('cekCicilan');
                               }}
-                              className="flex items-center justify-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-2.5 text-xs font-semibold text-amber-900 transition-colors hover:bg-amber-100/80"
+                              className="flex items-center justify-center gap-2 rounded-xl bg-orange-500 px-3.5 py-2.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-orange-600"
                             >
-                              <CreditCard className="h-3.5 w-3.5 shrink-0" />
+                              <CreditCard className="h-4 w-4 shrink-0" />
                               Cek &amp; Bayar Cicilan
                             </button>
                           )}
