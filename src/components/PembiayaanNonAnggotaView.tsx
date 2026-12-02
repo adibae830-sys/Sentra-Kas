@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   Check,
+  ClipboardCheck,
   Copy,
   CreditCard,
   Lock,
@@ -11,7 +12,11 @@ import {
   X,
 } from 'lucide-react';
 import { formatNoWA, formatTanggalId, rupiah } from '../lib/financeEngine';
-import { FinanceDataset, PembiayaanNonAnggota } from '../types/finance';
+import {
+  FinanceDataset,
+  KonfirmasiNonAnggota,
+  PembiayaanNonAnggota,
+} from '../types/finance';
 import { CurrencyInput } from './CurrencyInput';
 
 interface PembiayaanNonAnggotaViewProps {
@@ -33,6 +38,8 @@ interface PembiayaanNonAnggotaViewProps {
     jumlah: number;
     catatKasMasuk: boolean;
   }) => void;
+  onAccKonfirmasiCicilan: (item: KonfirmasiNonAnggota, catatKasMasuk: boolean) => void;
+  onTolakKonfirmasiCicilan: (item: KonfirmasiNonAnggota) => void;
   onDeletePembiayaan: (item: PembiayaanNonAnggota) => void;
 }
 
@@ -42,6 +49,8 @@ export const PembiayaanNonAnggotaView: React.FC<PembiayaanNonAnggotaViewProps> =
   onAccPembiayaan,
   onTolakPembiayaan,
   onBayarAngsuran,
+  onAccKonfirmasiCicilan,
+  onTolakKonfirmasiCicilan,
   onDeletePembiayaan,
 }) => {
   const [namaPemohon, setNamaPemohon] = useState('');
@@ -61,18 +70,29 @@ export const PembiayaanNonAnggotaView: React.FC<PembiayaanNonAnggotaViewProps> =
   const [payTarget, setPayTarget] = useState<PembiayaanNonAnggota | null>(null);
   const [payAmount, setPayAmount] = useState('');
   const [payCatatKasMasuk, setPayCatatKasMasuk] = useState(true);
+  const [accKonfirmasiCatatKas, setAccKonfirmasiCatatKas] = useState(true);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedCekLink, setCopiedCekLink] = useState(false);
 
-  const shareApplyUrl =
-    typeof window !== 'undefined'
-      ? `${window.location.origin}/?pengajuan=non-anggota`
-      : '/?pengajuan=non-anggota';
+  const originUrl = typeof window !== 'undefined' ? window.location.origin : '';
+  const shareApplyUrl = originUrl ? `${originUrl}/?pengajuan=non-anggota` : '/?pengajuan=non-anggota';
+  const shareCekUrl = originUrl ? `${originUrl}/?cek-cicilan=non-anggota` : '/?cek-cicilan=non-anggota';
 
   const handleCopyApplyLink = async () => {
     try {
       await navigator.clipboard.writeText(shareApplyUrl);
       setCopiedLink(true);
       setTimeout(() => setCopiedLink(false), 2500);
+    } catch {
+      // Ignore clipboard failure
+    }
+  };
+
+  const handleCopyCekLink = async () => {
+    try {
+      await navigator.clipboard.writeText(shareCekUrl);
+      setCopiedCekLink(true);
+      setTimeout(() => setCopiedCekLink(false), 2500);
     } catch {
       // Ignore clipboard failure
     }
@@ -93,6 +113,15 @@ export const PembiayaanNonAnggotaView: React.FC<PembiayaanNonAnggotaViewProps> =
   const riwayatAngsuran = useMemo(
     () => (dataset.angsuranNonAnggota || []).slice().reverse(),
     [dataset.angsuranNonAnggota]
+  );
+
+  const pendingKonfirmasiCicilan = useMemo(
+    () =>
+      (dataset.konfirmasiNonAnggota || [])
+        .filter((k) => k.status === 'Menunggu')
+        .slice()
+        .reverse(),
+    [dataset.konfirmasiNonAnggota]
   );
 
   const metrics = useMemo(() => {
@@ -154,6 +183,9 @@ export const PembiayaanNonAnggotaView: React.FC<PembiayaanNonAnggotaViewProps> =
   const buildWaRincianUrl = (item: PembiayaanNonAnggota) => {
     const waNum = formatNoWA(item.nohp);
     const cicilan = Math.round(item.totalPembiayaan / Math.max(item.tenor, 1));
+    const cekPersonalUrl = originUrl
+      ? `${originUrl}/?cek-cicilan=non-anggota&id=${encodeURIComponent(item.idPembiayaan)}`
+      : '';
     const lines = [
       `*RINCIAN PEMBIAYAAN BARANG — KSP SENTRA*`,
       `No. Kontrak: *${item.idPembiayaan}*`,
@@ -165,6 +197,13 @@ export const PembiayaanNonAnggotaView: React.FC<PembiayaanNonAnggotaViewProps> =
       `• Sudah Dibayar: ${rupiah(item.totalDibayar)}`,
       `• Sisa Tagihan: *${rupiah(item.sisa)}*`,
       `• Status: *${item.status}*`,
+      ...(cekPersonalUrl
+        ? [
+            `--------------------------------`,
+            `Cek tagihan & setor cicilan online:`,
+            cekPersonalUrl,
+          ]
+        : []),
     ].join('\n');
     const encoded = encodeURIComponent(lines);
     return waNum ? `https://wa.me/${waNum}?text=${encoded}` : `https://wa.me/?text=${encoded}`;
@@ -172,7 +211,7 @@ export const PembiayaanNonAnggotaView: React.FC<PembiayaanNonAnggotaViewProps> =
 
   return (
     <div className="space-y-6">
-      {/* Admin-only Notice + Shareable Public Form Link */}
+      {/* Admin-only Notice + Shareable Public Form Links */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-[#F4FAF5] px-4 py-3 text-xs text-[#103D1B]">
         <div className="flex items-center gap-2.5">
           <Lock className="h-4 w-4 shrink-0 text-[#1E5B2A]" />
@@ -180,14 +219,24 @@ export const PembiayaanNonAnggotaView: React.FC<PembiayaanNonAnggotaViewProps> =
             <strong>Akses Khusus Administrator:</strong> Fitur pembiayaan pembelian barang bagi non-anggota dengan margin keuntungan (default <strong>20%</strong>) ini tersembunyi dari Bendahara &amp; Anggota.
           </span>
         </div>
-        <button
-          type="button"
-          onClick={handleCopyApplyLink}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3 py-1.5 text-xs font-semibold text-[#1E5B2A] shadow-2xs transition-colors hover:bg-[#EAF4EC]"
-        >
-          {copiedLink ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-          {copiedLink ? 'Link Pengajuan Disalin!' : 'Salin Link Form Non-Anggota'}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleCopyApplyLink}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3 py-1.5 text-xs font-semibold text-[#1E5B2A] shadow-2xs transition-colors hover:bg-[#EAF4EC]"
+          >
+            {copiedLink ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+            {copiedLink ? 'Link Pengajuan Disalin!' : 'Salin Link Form Pengajuan'}
+          </button>
+          <button
+            type="button"
+            onClick={handleCopyCekLink}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900 shadow-2xs transition-colors hover:bg-amber-100"
+          >
+            {copiedCekLink ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+            {copiedCekLink ? 'Link Cek Cicilan Disalin!' : 'Salin Link Cek & Bayar'}
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -225,16 +274,102 @@ export const PembiayaanNonAnggotaView: React.FC<PembiayaanNonAnggotaViewProps> =
           <p className="text-xs font-semibold text-slate-500">Menunggu ACC</p>
           <p
             className={`mt-2 font-mono text-xl font-bold tabular-nums sm:text-2xl ${
-              metrics.menungguCount > 0 ? 'text-amber-600' : 'text-slate-900'
+              metrics.menungguCount + pendingKonfirmasiCicilan.length > 0
+                ? 'text-amber-600'
+                : 'text-slate-900'
             }`}
           >
-            {metrics.menungguCount}
+            {metrics.menungguCount + pendingKonfirmasiCicilan.length}
           </p>
           <p className="mt-2 border-t border-slate-100 pt-2 text-[11px] text-slate-500">
-            Pengajuan belum disetujui
+            {metrics.menungguCount} pengajuan · {pendingKonfirmasiCicilan.length} setor cicilan
           </p>
         </div>
       </div>
+
+      {/* Antrean Konfirmasi Cicilan Non-Anggota */}
+      {pendingKonfirmasiCicilan.length > 0 && (
+        <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-5 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-100 text-amber-800">
+                <ClipboardCheck className="h-4 w-4" />
+              </span>
+              <div>
+                <h3 className="text-sm font-bold text-amber-950">
+                  Konfirmasi Setor Cicilan Non-Anggota ({pendingKonfirmasiCicilan.length} Menunggu ACC)
+                </h3>
+                <p className="text-xs text-amber-900/80">
+                  Cek mutasi SeaBank / QRIS Anda sebelum menekan ACC agar otomatis mengurangi sisa tagihan.
+                </p>
+              </div>
+            </div>
+
+            <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-amber-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700">
+              <input
+                type="checkbox"
+                checked={accKonfirmasiCatatKas}
+                onChange={(e) => setAccKonfirmasiCatatKas(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 text-[#1E5B2A]"
+              />
+              Catat ke KasMasuk saat ACC
+            </label>
+          </div>
+
+          <div className="mt-4 space-y-2.5">
+            {pendingKonfirmasiCicilan.map((k) => {
+              const linked = list.find((p) => p.idPembiayaan === k.idPembiayaan);
+              return (
+                <div
+                  key={k.idKonfirmasi}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200/80 bg-white p-3.5 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-bold text-slate-900">{k.namaPemohon}</span>
+                      <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-600">
+                        {k.idPembiayaan}
+                      </span>
+                      <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                        {k.metodeBayar}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11px] text-slate-600">
+                      {linked ? `Barang: ${linked.namaBarang} · Sisa: ${rupiah(linked.sisa)}` : k.nohp}
+                      {k.keterangan ? ` · Catatan: ${k.keterangan}` : ''}
+                    </p>
+                    <p className="mt-0.5 text-[10px] text-slate-400">
+                      {formatTanggalId(k.tanggal)} · {k.idKonfirmasi}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="mr-1 font-mono text-sm font-bold tabular-nums text-[#1E5B2A]">
+                      {rupiah(k.jumlah)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onAccKonfirmasiCicilan(k, accKonfirmasiCatatKas)}
+                      className="inline-flex items-center gap-1 rounded-xl bg-[#1E5B2A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#154620]"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                      ACC Cicilan
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onTolakKonfirmasiCicilan(k)}
+                      className="inline-flex items-center gap-1 rounded-xl border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                      Tolak
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Form + List Grid */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">

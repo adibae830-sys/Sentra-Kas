@@ -89,6 +89,18 @@ export const STRUKTUR_SHEET: Record<string, string[]> = {
     'Sisa',
     'User',
   ],
+  KonfirmasiNonAnggota: [
+    'IdKonfirmasi',
+    'Tanggal',
+    'IdPembiayaan',
+    'NamaPemohon',
+    'NoHP',
+    'Jumlah',
+    'MetodeBayar',
+    'Keterangan',
+    'Status',
+    'DiprosesOleh',
+  ],
 };
 
 interface ServiceAccountConfig {
@@ -349,6 +361,7 @@ export async function loadAllFinanceDataServer(spreadsheetIdInput?: string) {
       konfirmasiSetoran: [],
       pembiayaanNonAnggota: [],
       angsuranNonAnggota: [],
+      konfirmasiNonAnggota: [],
     };
   }
 
@@ -557,6 +570,23 @@ export async function loadAllFinanceDataServer(spreadsheetIdInput?: string) {
     }))
     .filter((item) => item.idAngsuran !== '');
 
+  const konfirmasiNonAnggota = (tabRows['KonfirmasiNonAnggota'] || [])
+    .slice(1)
+    .map((r, idx) => ({
+      idKonfirmasi: String(r[0] || '').trim(),
+      tanggal: String(r[1] || '').trim(),
+      idPembiayaan: String(r[2] || '').trim(),
+      namaPemohon: String(r[3] || '').trim(),
+      nohp: String(r[4] || '').trim(),
+      jumlah: toNumber(r[5]),
+      metodeBayar: String(r[6] || 'Transfer Bank').trim(),
+      keterangan: String(r[7] || '').trim(),
+      status: String(r[8] || 'Menunggu').trim(),
+      diprosesOleh: String(r[9] || '').trim(),
+      rowIndex: idx + 2,
+    }))
+    .filter((item) => item.idKonfirmasi !== '');
+
   return {
     spreadsheetTitle: meta.properties?.title || 'Spreadsheet Keuangan',
     spreadsheetId,
@@ -573,6 +603,7 @@ export async function loadAllFinanceDataServer(spreadsheetIdInput?: string) {
     konfirmasiSetoran,
     pembiayaanNonAnggota,
     angsuranNonAnggota,
+    konfirmasiNonAnggota,
   };
 }
 
@@ -589,6 +620,7 @@ export function sanitizeDatasetForPortal(
     users: safeUsers,
     pembiayaanNonAnggota: isAdmin ? dataset.pembiayaanNonAnggota : [],
     angsuranNonAnggota: isAdmin ? dataset.angsuranNonAnggota : [],
+    konfirmasiNonAnggota: isAdmin ? dataset.konfirmasiNonAnggota : [],
   };
 }
 
@@ -934,6 +966,187 @@ export async function executePortalNonAnggotaApply(params: {
   };
 }
 
+function normalizePhoneDigits(raw: string): string {
+  let digits = String(raw || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('62')) {
+    digits = '0' + digits.slice(2);
+  }
+  return digits;
+}
+
+export async function executePortalNonAnggotaLookup(params: {
+  spreadsheetId?: string;
+  idPembiayaan?: string;
+  nohp?: string;
+}) {
+  const spreadsheetId = extractSpreadsheetId(params.spreadsheetId);
+  const idInput = String(params.idPembiayaan || '').trim().toUpperCase();
+  const phoneInput = normalizePhoneDigits(String(params.nohp || ''));
+
+  if (!idInput || phoneInput.length < 8) {
+    return {
+      status: 400,
+      body: { error: 'Masukkan No. Kontrak (PBN-...) dan No. HP/WhatsApp terdaftar.' },
+    };
+  }
+
+  const dataset = await loadAllFinanceDataServer(spreadsheetId);
+  const matched = dataset.pembiayaanNonAnggota.find(
+    (item) =>
+      item.idPembiayaan.toUpperCase() === idInput &&
+      normalizePhoneDigits(item.nohp) === phoneInput
+  );
+
+  if (!matched) {
+    return {
+      status: 404,
+      body: {
+        error:
+          'Data pembiayaan tidak ditemukan. Pastikan No. Kontrak (PBN-...) dan No. HP/WA sesuai saat pengajuan.',
+      },
+    };
+  }
+
+  const cicilanPerBulan = Math.round(matched.totalPembiayaan / Math.max(matched.tenor, 1));
+  const riwayatAngsuran = dataset.angsuranNonAnggota
+    .filter((a) => a.idPembiayaan === matched.idPembiayaan)
+    .slice()
+    .reverse()
+    .map((a) => ({
+      idAngsuran: a.idAngsuran,
+      tanggal: a.tanggal,
+      angsuranKe: a.angsuranKe,
+      jumlah: a.jumlah,
+      sisa: a.sisa,
+    }));
+
+  const riwayatKonfirmasi = dataset.konfirmasiNonAnggota
+    .filter((k) => k.idPembiayaan === matched.idPembiayaan)
+    .slice()
+    .reverse()
+    .map((k) => ({
+      idKonfirmasi: k.idKonfirmasi,
+      tanggal: k.tanggal,
+      jumlah: k.jumlah,
+      metodeBayar: k.metodeBayar,
+      keterangan: k.keterangan,
+      status: k.status,
+    }));
+
+  return {
+    status: 200,
+    body: {
+      success: true,
+      contract: {
+        idPembiayaan: matched.idPembiayaan,
+        tanggal: matched.tanggal,
+        namaPemohon: matched.namaPemohon,
+        namaBarang: matched.namaBarang,
+        totalPembiayaan: matched.totalPembiayaan,
+        tenor: matched.tenor,
+        cicilanPerBulan,
+        totalDibayar: matched.totalDibayar,
+        sisa: matched.sisa,
+        status: matched.status,
+      },
+      riwayatAngsuran,
+      riwayatKonfirmasi,
+    },
+  };
+}
+
+export async function executePortalNonAnggotaPayConfirm(params: {
+  spreadsheetId?: string;
+  idPembiayaan?: string;
+  nohp?: string;
+  jumlah?: number | string;
+  metodeBayar?: string;
+  keterangan?: string;
+}) {
+  const spreadsheetId = extractSpreadsheetId(params.spreadsheetId);
+  const idInput = String(params.idPembiayaan || '').trim().toUpperCase();
+  const phoneInput = normalizePhoneDigits(String(params.nohp || ''));
+  const jumlah = Math.round(toNumber(params.jumlah));
+  const metodeBayar = String(params.metodeBayar || 'Transfer Bank').trim() || 'Transfer Bank';
+  const keterangan = String(params.keterangan || '').trim();
+
+  if (!idInput || phoneInput.length < 8 || jumlah <= 0) {
+    return {
+      status: 400,
+      body: { error: 'No. Kontrak, No. HP/WA, dan nominal transfer wajib diisi dengan benar.' },
+    };
+  }
+
+  const dataset = await loadAllFinanceDataServer(spreadsheetId);
+  const matched = dataset.pembiayaanNonAnggota.find(
+    (item) =>
+      item.idPembiayaan.toUpperCase() === idInput &&
+      normalizePhoneDigits(item.nohp) === phoneInput
+  );
+
+  if (!matched) {
+    return {
+      status: 404,
+      body: { error: 'Kontrak pembiayaan tidak ditemukan atau No. HP/WA tidak cocok.' },
+    };
+  }
+
+  if (matched.status !== 'Berjalan' || matched.sisa <= 0) {
+    return {
+      status: 400,
+      body: {
+        error: `Konfirmasi pembayaran hanya dapat dikirim untuk pembiayaan berstatus Berjalan (status saat ini: ${matched.status}).`,
+      },
+    };
+  }
+
+  if (jumlah > matched.sisa) {
+    return {
+      status: 400,
+      body: {
+        error: `Nominal (${jumlah}) melebihi sisa tagihan (${matched.sisa}).`,
+      },
+    };
+  }
+
+  const token = await getServiceAccountAccessToken();
+  if (!dataset.availableTabs.includes('KonfirmasiNonAnggota')) {
+    await ensureDatabaseStructureServer(spreadsheetId, token);
+  }
+
+  const idKonfirmasi = 'KNON-' + Date.now();
+  const now = new Date().toISOString().slice(0, 16).replace('T', ' ');
+
+  await appendRowServer(spreadsheetId, token, 'KonfirmasiNonAnggota', [
+    idKonfirmasi,
+    now,
+    matched.idPembiayaan,
+    matched.namaPemohon,
+    matched.nohp,
+    jumlah,
+    metodeBayar,
+    keterangan,
+    'Menunggu',
+    '',
+  ]);
+
+  return {
+    status: 200,
+    body: {
+      success: true,
+      idKonfirmasi,
+      idPembiayaan: matched.idPembiayaan,
+      namaPemohon: matched.namaPemohon,
+      namaBarang: matched.namaBarang,
+      jumlah,
+      metodeBayar,
+      keterangan,
+      tanggal: now,
+    },
+  };
+}
+
 export async function executePortalMutate(params: {
   spreadsheetId?: string;
   authHeader?: string | null;
@@ -1032,7 +1245,9 @@ export async function executePortalMutate(params: {
       }
     }
     if (
-      (sheetName === 'PembiayaanNonAnggota' || sheetName === 'AngsuranNonAnggota') &&
+      (sheetName === 'PembiayaanNonAnggota' ||
+        sheetName === 'AngsuranNonAnggota' ||
+        sheetName === 'KonfirmasiNonAnggota') &&
       currentUser.role !== 'Administrator'
     ) {
       return {
@@ -1045,7 +1260,9 @@ export async function executePortalMutate(params: {
       (sheetName === 'PembiayaanNonAnggota' &&
         !dataset.availableTabs.includes('PembiayaanNonAnggota')) ||
       (sheetName === 'AngsuranNonAnggota' &&
-        !dataset.availableTabs.includes('AngsuranNonAnggota'))
+        !dataset.availableTabs.includes('AngsuranNonAnggota')) ||
+      (sheetName === 'KonfirmasiNonAnggota' &&
+        !dataset.availableTabs.includes('KonfirmasiNonAnggota'))
     ) {
       await ensureDatabaseStructureServer(spreadsheetId, token);
     }
@@ -1065,7 +1282,9 @@ export async function executePortalMutate(params: {
       return { status: 400, body: { error: 'Parameter update tidak valid.' } };
     }
     if (
-      (sheetName === 'PembiayaanNonAnggota' || sheetName === 'AngsuranNonAnggota') &&
+      (sheetName === 'PembiayaanNonAnggota' ||
+        sheetName === 'AngsuranNonAnggota' ||
+        sheetName === 'KonfirmasiNonAnggota') &&
       currentUser.role !== 'Administrator'
     ) {
       return {
@@ -1086,6 +1305,7 @@ export async function executePortalMutate(params: {
     const restrictedSheetIds = [
       dataset.sheetIds['PembiayaanNonAnggota'],
       dataset.sheetIds['AngsuranNonAnggota'],
+      dataset.sheetIds['KonfirmasiNonAnggota'],
     ].filter((id) => typeof id === 'number');
     if (restrictedSheetIds.includes(sheetId) && currentUser.role !== 'Administrator') {
       return {

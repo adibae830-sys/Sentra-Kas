@@ -6,6 +6,7 @@ import {
   FinanceDataset,
   KasKeluar,
   KasMasuk,
+  KonfirmasiNonAnggota,
   KonfirmasiSetoran,
   LaporanBulanan,
   LogWhatsApp,
@@ -102,6 +103,18 @@ export const STRUKTUR_SHEET: Record<string, string[]> = {
     'Jumlah',
     'Sisa',
     'User',
+  ],
+  KonfirmasiNonAnggota: [
+    'IdKonfirmasi',
+    'Tanggal',
+    'IdPembiayaan',
+    'NamaPemohon',
+    'NoHP',
+    'Jumlah',
+    'MetodeBayar',
+    'Keterangan',
+    'Status',
+    'DiprosesOleh',
   ],
 };
 
@@ -369,6 +382,7 @@ export async function loadAllFinanceData(
       konfirmasiSetoran: [],
       pembiayaanNonAnggota: [],
       angsuranNonAnggota: [],
+      konfirmasiNonAnggota: [],
     };
   }
 
@@ -580,6 +594,23 @@ export async function loadAllFinanceData(
     }))
     .filter((item) => item.idAngsuran !== '');
 
+  const konfirmasiNonAnggota: KonfirmasiNonAnggota[] = (tabRows['KonfirmasiNonAnggota'] || [])
+    .slice(1)
+    .map((r, idx) => ({
+      idKonfirmasi: String(r[0] || '').trim(),
+      tanggal: String(r[1] || '').trim(),
+      idPembiayaan: String(r[2] || '').trim(),
+      namaPemohon: String(r[3] || '').trim(),
+      nohp: String(r[4] || '').trim(),
+      jumlah: toNumber(r[5]),
+      metodeBayar: String(r[6] || 'Transfer Bank').trim(),
+      keterangan: String(r[7] || '').trim(),
+      status: String(r[8] || 'Menunggu').trim(),
+      diprosesOleh: String(r[9] || '').trim(),
+      rowIndex: idx + 2,
+    }))
+    .filter((item) => item.idKonfirmasi !== '');
+
   return {
     spreadsheetTitle: meta.title,
     spreadsheetId,
@@ -596,6 +627,7 @@ export async function loadAllFinanceData(
     konfirmasiSetoran,
     pembiayaanNonAnggota,
     angsuranNonAnggota,
+    konfirmasiNonAnggota,
   };
 }
 

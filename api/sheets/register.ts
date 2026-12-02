@@ -1,10 +1,18 @@
-import { executePortalNonAnggotaApply, executePortalRegister } from '../_sheets.js';
-import { sendNonAnggotaPembiayaanEmailNotification } from '../_email.js';
+import {
+  executePortalNonAnggotaApply,
+  executePortalNonAnggotaLookup,
+  executePortalNonAnggotaPayConfirm,
+  executePortalRegister,
+} from '../_sheets.js';
+import {
+  sendNonAnggotaCicilanEmailNotification,
+  sendNonAnggotaPembiayaanEmailNotification,
+} from '../_email.js';
 
 export async function POST(req: Request) {
   try {
     const body = (await req.json()) as {
-      type?: 'memberRegister' | 'nonAnggotaApply';
+      type?: 'memberRegister' | 'nonAnggotaApply' | 'nonAnggotaCheck' | 'nonAnggotaPayConfirm';
       spreadsheetId?: string;
       nama?: string;
       alamat?: string;
@@ -15,6 +23,10 @@ export async function POST(req: Request) {
       namaBarang?: string;
       hargaBarang?: number | string;
       tenor?: number | string;
+      idPembiayaan?: string;
+      jumlah?: number | string;
+      metodeBayar?: string;
+      keterangan?: string;
       appUrl?: string;
     };
 
@@ -41,6 +53,32 @@ export async function POST(req: Request) {
       return Response.json(result.body, { status: result.status });
     }
 
+    if (body?.type === 'nonAnggotaCheck') {
+      const result = await executePortalNonAnggotaLookup(body);
+      return Response.json(result.body, { status: result.status });
+    }
+
+    if (body?.type === 'nonAnggotaPayConfirm') {
+      const result = await executePortalNonAnggotaPayConfirm(body);
+      if (result.status === 200 && result.body && 'idKonfirmasi' in result.body) {
+        const b = result.body as {
+          idKonfirmasi: string;
+          idPembiayaan: string;
+          namaPemohon: string;
+          namaBarang: string;
+          jumlah: number;
+          metodeBayar: string;
+          keterangan?: string;
+          tanggal?: string;
+        };
+        await sendNonAnggotaCicilanEmailNotification({
+          ...b,
+          appUrl: body.appUrl,
+        }).catch(() => {});
+      }
+      return Response.json(result.body, { status: result.status });
+    }
+
     const result = await executePortalRegister(body);
     return Response.json(result.body, { status: result.status });
   } catch (err) {
@@ -50,4 +88,5 @@ export async function POST(req: Request) {
     );
   }
 }
+
 

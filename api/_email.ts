@@ -422,3 +422,131 @@ export async function sendNonAnggotaPembiayaanEmailNotification(
   return { ok: true, sent: true, provider: 'resend' };
 }
 
+export interface NonAnggotaCicilanEmailPayload {
+  idKonfirmasi: string;
+  idPembiayaan: string;
+  namaPemohon: string;
+  namaBarang: string;
+  jumlah: number;
+  metodeBayar: string;
+  keterangan?: string;
+  tanggal?: string;
+  appUrl?: string;
+}
+
+export async function sendNonAnggotaCicilanEmailNotification(
+  payload: NonAnggotaCicilanEmailPayload
+): Promise<{ ok: boolean; sent: boolean; provider: string; skipped?: boolean; error?: string }> {
+  const cfg = getEmailConfig();
+  const recipient = cfg.adminNotifyEmail;
+  if (!cfg.configured || !recipient) {
+    return { ok: true, sent: false, skipped: true, provider: cfg.provider };
+  }
+
+  const appUrlClean =
+    cleanEnv(payload.appUrl) || cleanEnv(process.env.APP_URL) || 'https://sentra-kas.vercel.app';
+  const subject = `[KSP SENTRA] Setor Cicilan Non-Anggota · ${payload.namaPemohon} (${formatRupiahServer(payload.jumlah)})`;
+  const textLines = [
+    'KONFIRMASI CICILAN NON-ANGGOTA BARU — KSP SENTRA',
+    '',
+    `• ID Konfirmasi  : ${payload.idKonfirmasi}`,
+    `• No. Kontrak    : ${payload.idPembiayaan}`,
+    `• Pemohon        : ${payload.namaPemohon}`,
+    `• Barang         : ${payload.namaBarang}`,
+    `• Nominal Transfer: ${formatRupiahServer(payload.jumlah)}`,
+    `• Metode Bayar   : ${payload.metodeBayar}`,
+    `• Keterangan     : ${payload.keterangan || '-'}`,
+    '',
+    `Silakan cek mutasi lalu ACC di menu Pembiayaan Non-Anggota:`,
+    appUrlClean,
+  ];
+
+  const html = `
+<!DOCTYPE html>
+<html lang="id">
+  <body style="margin:0;padding:24px;background-color:#F4F6F3;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0F172A;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;margin:0 auto;background:#FFFFFF;border-radius:16px;overflow:hidden;border:1px solid #E2E8F0;">
+      <tr>
+        <td style="background:linear-gradient(135deg,#103D1B,#1E5B2A);padding:20px 24px;color:#FFFFFF;">
+          <p style="margin:0;font-size:11px;font-weight:700;letter-spacing:1.4px;color:#FCD34D;text-transform:uppercase;">
+            Khusus Administrator · KSP SENTRA
+          </p>
+          <h1 style="margin:6px 0 0;font-size:19px;font-weight:800;line-height:1.3;">
+            Setor Cicilan Non-Anggota Menunggu ACC
+          </h1>
+        </td>
+      </tr>
+      <tr>
+        <td style="padding:22px 24px;">
+          <p style="margin:0 0 16px;font-size:13px;line-height:1.6;color:#334155;">
+            Pemohon non-anggota mengirim konfirmasi pembayaran cicilan. Saldo kas dan sisa tagihan belum berubah sebelum Anda ACC.
+          </p>
+          <div style="background:#F4FAF5;border:1px solid #BBF7D0;border-radius:12px;padding:14px 16px;margin-bottom:16px;">
+            <p style="margin:0;font-size:11px;font-weight:700;color:#1E5B2A;text-transform:uppercase;">Nominal Ditransfer</p>
+            <p style="margin:4px 0 0;font-size:22px;font-weight:800;color:#103D1B;font-family:monospace;">
+              ${escapeHtml(formatRupiahServer(payload.jumlah))}
+            </p>
+          </div>
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="font-size:13px;border-collapse:collapse;">
+            <tr><td style="padding:7px 0;color:#64748B;width:38%;border-bottom:1px solid #F1F5F9;">Pemohon</td><td style="padding:7px 0;font-weight:700;color:#0F172A;border-bottom:1px solid #F1F5F9;">${escapeHtml(payload.namaPemohon)} (${escapeHtml(payload.idPembiayaan)})</td></tr>
+            <tr><td style="padding:7px 0;color:#64748B;border-bottom:1px solid #F1F5F9;">Barang</td><td style="padding:7px 0;font-weight:700;color:#1E5B2A;border-bottom:1px solid #F1F5F9;">${escapeHtml(payload.namaBarang)}</td></tr>
+            <tr><td style="padding:7px 0;color:#64748B;border-bottom:1px solid #F1F5F9;">Metode Bayar</td><td style="padding:7px 0;color:#0F172A;border-bottom:1px solid #F1F5F9;">${escapeHtml(payload.metodeBayar)}</td></tr>
+            <tr><td style="padding:7px 0;color:#64748B;border-bottom:1px solid #F1F5F9;">Keterangan</td><td style="padding:7px 0;color:#334155;border-bottom:1px solid #F1F5F9;">${escapeHtml(payload.keterangan || '-')}</td></tr>
+            <tr><td style="padding:7px 0;color:#64748B;">ID Konfirmasi</td><td style="padding:7px 0;font-family:monospace;color:#334155;">${escapeHtml(payload.idKonfirmasi)}</td></tr>
+          </table>
+          <div style="margin-top:22px;text-align:center;">
+            <a href="${escapeHtml(appUrlClean)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;background:#1E5B2A;color:#FFFFFF;text-decoration:none;font-weight:700;font-size:13px;padding:12px 22px;border-radius:10px;">
+              ACC Cicilan Non-Anggota →
+            </a>
+          </div>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`.trim();
+
+  if (cfg.provider === 'smtp') {
+    const transporter = nodemailer.createTransport({
+      host: cfg.smtpHost,
+      port: cfg.smtpPort,
+      secure: cfg.smtpSecure,
+      auth: { user: cfg.smtpUser, pass: cfg.smtpPass },
+    });
+    await transporter.sendMail({
+      from: cfg.smtpFrom,
+      to: recipient,
+      subject,
+      text: textLines.join('\n'),
+      html,
+    });
+    return { ok: true, sent: true, provider: 'smtp' };
+  }
+
+  const recipients = recipient.split(',').map((s) => s.trim()).filter(Boolean);
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${cfg.resendApiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      from: cfg.resendFrom,
+      to: recipients,
+      subject,
+      text: textLines.join('\n'),
+      html,
+    }),
+  });
+  const data = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
+  if (!res.ok) {
+    return {
+      ok: false,
+      sent: false,
+      provider: 'resend',
+      error: data.message || data.error || `Resend HTTP ${res.status}`,
+    };
+  }
+  return { ok: true, sent: true, provider: 'resend' };
+}
+
+

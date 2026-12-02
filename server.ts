@@ -7,6 +7,8 @@ import {
   executePortalLogin,
   executePortalMutate,
   executePortalNonAnggotaApply,
+  executePortalNonAnggotaLookup,
+  executePortalNonAnggotaPayConfirm,
   executePortalRefresh,
   executePortalRegister,
   getServiceAccountConfig,
@@ -14,6 +16,7 @@ import {
 import { executeGenerateTts, isTtsConfigured } from './api/_tts.ts';
 import {
   getEmailConfig,
+  sendNonAnggotaCicilanEmailNotification,
   sendNonAnggotaPembiayaanEmailNotification,
   sendSetoranEmailNotification,
   type SetoranEmailPayload,
@@ -330,6 +333,32 @@ async function startServer() {
             tanggal: string;
           };
           await sendNonAnggotaPembiayaanEmailNotification({
+            ...b,
+            appUrl: req.body?.appUrl,
+          }).catch(() => {});
+        }
+        return res.status(result.status).json(result.body);
+      }
+
+      if (req.body?.type === 'nonAnggotaCheck') {
+        const result = await executePortalNonAnggotaLookup(req.body || {});
+        return res.status(result.status).json(result.body);
+      }
+
+      if (req.body?.type === 'nonAnggotaPayConfirm') {
+        const result = await executePortalNonAnggotaPayConfirm(req.body || {});
+        if (result.status === 200 && result.body && 'idKonfirmasi' in result.body) {
+          const b = result.body as {
+            idKonfirmasi: string;
+            idPembiayaan: string;
+            namaPemohon: string;
+            namaBarang: string;
+            jumlah: number;
+            metodeBayar: string;
+            keterangan?: string;
+            tanggal?: string;
+          };
+          await sendNonAnggotaCicilanEmailNotification({
             ...b,
             appUrl: req.body?.appUrl,
           }).catch(() => {});

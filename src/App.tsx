@@ -106,7 +106,9 @@ import {
   FinanceDataset,
   KasKeluar,
   KasMasuk,
+  KonfirmasiNonAnggota,
   KonfirmasiSetoran,
+  NonAnggotaLookupResult,
   PembiayaanNonAnggota,
   Pinjaman,
 } from './types/finance';
@@ -885,6 +887,78 @@ export default function App() {
       };
     } catch {
       return { ok: false, error: 'Gagal terhubung ke server pengajuan.' };
+    } finally {
+      setIsPortalSubmitting(false);
+    }
+  };
+
+  const handlePortalNonAnggotaCheck = async (payload: {
+    idPembiayaan: string;
+    nohp: string;
+  }): Promise<{ ok: boolean; data?: NonAnggotaLookupResult; error?: string }> => {
+    setIsPortalSubmitting(true);
+    try {
+      const res = await fetch('/api/sheets/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'nonAnggotaCheck',
+          spreadsheetId: activeSpreadsheetId,
+          ...payload,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as Partial<NonAnggotaLookupResult> & {
+        success?: boolean;
+        error?: string;
+      };
+      if (!res.ok || !data.success || !data.contract) {
+        return { ok: false, error: data.error || 'Data pembiayaan tidak ditemukan.' };
+      }
+      return {
+        ok: true,
+        data: {
+          contract: data.contract,
+          riwayatAngsuran: data.riwayatAngsuran || [],
+          riwayatKonfirmasi: data.riwayatKonfirmasi || [],
+        },
+      };
+    } catch {
+      return { ok: false, error: 'Gagal terhubung ke server pengecekan cicilan.' };
+    } finally {
+      setIsPortalSubmitting(false);
+    }
+  };
+
+  const handlePortalNonAnggotaPayConfirm = async (payload: {
+    idPembiayaan: string;
+    nohp: string;
+    jumlah: number;
+    metodeBayar: string;
+    keterangan: string;
+  }): Promise<{ ok: boolean; idKonfirmasi?: string; error?: string }> => {
+    setIsPortalSubmitting(true);
+    try {
+      const res = await fetch('/api/sheets/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'nonAnggotaPayConfirm',
+          spreadsheetId: activeSpreadsheetId,
+          appUrl: typeof window !== 'undefined' ? window.location.origin : undefined,
+          ...payload,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        idKonfirmasi?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.success) {
+        return { ok: false, error: data.error || 'Gagal mengirim konfirmasi pembayaran.' };
+      }
+      return { ok: true, idKonfirmasi: data.idKonfirmasi };
+    } catch {
+      return { ok: false, error: 'Gagal terhubung ke server pembayaran.' };
     } finally {
       setIsPortalSubmitting(false);
     }
@@ -2699,6 +2773,168 @@ export default function App() {
     });
   };
 
+  const handleAccKonfirmasiNonAnggota = (
+    item: KonfirmasiNonAnggota,
+    catatKasMasuk: boolean
+  ) => {
+    if (sessionUser?.role !== 'Administrator' || !dataset) return;
+    const pembiayaan = dataset.pembiayaanNonAnggota.find(
+      (p) => p.idPembiayaan === item.idPembiayaan
+    );
+    if (!pembiayaan) {
+      showToast('error', `Kontrak ${item.idPembiayaan} tidak ditemukan.`);
+      return;
+    }
+    const now = nowIsoShort();
+    const petugas = sessionUser.nama || 'Administrator';
+    const existingCount = (dataset.angsuranNonAnggota || []).filter(
+      (a) => a.idPembiayaan === pembiayaan.idPembiayaan
+    ).length;
+    const angsuranKe = existingCount + 1;
+    const totalDibayarBaru = pembiayaan.totalDibayar + item.jumlah;
+    const sisaBaru = Math.max(pembiayaan.totalPembiayaan - totalDibayarBaru, 0);
+    const statusBaru = sisaBaru <= 0 ? 'Lunas' : 'Berjalan';
+
+    openConfirm({
+      title: `ACC Cicilan Non-Anggota ${item.idKonfirmasi}?`,
+      description: catatKasMasuk
+        ? 'Mengonfirmasi transfer, mencatat cicilan ke AngsuranNonAnggota, mengurangi sisa tagihan, dan menambah saldo KasMasuk.'
+        : 'Mengonfirmasi transfer, mencatat cicilan ke AngsuranNonAnggota, dan mengurangi sisa tagihan.',
+      details: [
+        `Pemohon: ${item.namaPemohon} (${pembiayaan.idPembiayaan})`,
+        `Barang: ${pembiayaan.namaBarang}`,
+        `Nominal: ${rupiah(item.jumlah)} (${item.metodeBayar})`,
+        `Sisa Tagihan Baru: ${rupiah(sisaBaru)} (${statusBaru})`,
+      ],
+      confirmLabel: 'ACC & Catat Cicilan',
+      onConfirm: () =>
+        runConfirmedMutation(
+          async () => {
+            const token = getActiveSheetToken()!;
+            if (
+              !isPortalToken(token) &&
+              (!dataset.availableTabs.includes('AngsuranNonAnggota') ||
+                !dataset.availableTabs.includes('KonfirmasiNonAnggota'))
+            ) {
+              await ensureDatabaseStructure(activeSpreadsheetId, token, {
+                includeReportingTabs: true,
+              });
+            }
+            await updateRowValues(
+              activeSpreadsheetId,
+              token,
+              'KonfirmasiNonAnggota',
+              item.rowIndex,
+              [
+                item.idKonfirmasi,
+                item.tanggal,
+                item.idPembiayaan,
+                item.namaPemohon,
+                item.nohp,
+                item.jumlah,
+                item.metodeBayar,
+                item.keterangan,
+                'Dikonfirmasi',
+                petugas,
+              ]
+            );
+            await appendRow(activeSpreadsheetId, token, 'AngsuranNonAnggota', [
+              'ANGN-' + Date.now(),
+              now,
+              pembiayaan.idPembiayaan,
+              pembiayaan.namaPemohon,
+              angsuranKe,
+              item.jumlah,
+              sisaBaru,
+              petugas,
+            ]);
+            await updateRowValues(
+              activeSpreadsheetId,
+              token,
+              'PembiayaanNonAnggota',
+              pembiayaan.rowIndex,
+              [
+                pembiayaan.idPembiayaan,
+                pembiayaan.tanggal,
+                pembiayaan.namaPemohon,
+                pembiayaan.nohp,
+                pembiayaan.namaBarang,
+                pembiayaan.hargaBarang,
+                pembiayaan.marginPersen,
+                pembiayaan.totalPembiayaan,
+                pembiayaan.tenor,
+                totalDibayarBaru,
+                sisaBaru,
+                statusBaru,
+              ]
+            );
+            if (catatKasMasuk) {
+              await appendRow(activeSpreadsheetId, token, 'KasMasuk', [
+                'KM-' + Date.now(),
+                now,
+                pembiayaan.idPembiayaan,
+                'Angsuran Non-Anggota',
+                item.jumlah,
+                `Cicilan ke-${angsuranKe} ${pembiayaan.namaBarang} (${pembiayaan.namaPemohon}) · ${item.metodeBayar}`,
+                petugas,
+              ]);
+            }
+          },
+          `Cicilan ${item.idKonfirmasi} (${rupiah(item.jumlah)}) berhasil di-ACC.`,
+          async (fresh) => {
+            if (catatKasMasuk) {
+              await notifyWhatsAppGroupForMutasi({
+                arah: 'MASUK',
+                jenis: 'Angsuran Non-Anggota',
+                jumlah: item.jumlah,
+                tanggal: now,
+                keterangan: `Cicilan ke-${angsuranKe} ${pembiayaan.namaBarang} (${pembiayaan.namaPemohon})`,
+                latestDataset: fresh,
+              });
+            }
+          }
+        ),
+    });
+  };
+
+  const handleTolakKonfirmasiNonAnggota = (item: KonfirmasiNonAnggota) => {
+    if (sessionUser?.role !== 'Administrator') return;
+    const petugas = sessionUser.nama || 'Administrator';
+    openConfirm({
+      title: `Tolak Konfirmasi Cicilan ${item.idKonfirmasi}?`,
+      description:
+        'Status konfirmasi akan ditandai Ditolak dan tidak mengubah tagihan maupun kas.',
+      details: [
+        `Pemohon: ${item.namaPemohon} (${item.idPembiayaan})`,
+        `Nominal: ${rupiah(item.jumlah)}`,
+      ],
+      confirmLabel: 'Ya, Tolak',
+      variant: 'danger',
+      onConfirm: () =>
+        runConfirmedMutation(async () => {
+          const token = getActiveSheetToken()!;
+          await updateRowValues(
+            activeSpreadsheetId,
+            token,
+            'KonfirmasiNonAnggota',
+            item.rowIndex,
+            [
+              item.idKonfirmasi,
+              item.tanggal,
+              item.idPembiayaan,
+              item.namaPemohon,
+              item.nohp,
+              item.jumlah,
+              item.metodeBayar,
+              item.keterangan,
+              'Ditolak',
+              petugas,
+            ]
+          );
+        }, `Konfirmasi ${item.idKonfirmasi} telah ditolak.`),
+    });
+  };
+
   // Arsip Laporan Bulanan ke Sheet
   const handleArchiveMonthlyReport = (reportData: {
     periode: string;
@@ -2874,11 +3110,15 @@ export default function App() {
 
   const pendingSetoranCount = pendingSetoranItems.length;
 
-  const pendingNonAnggotaCount = useMemo(
-    () =>
-      (dataset?.pembiayaanNonAnggota || []).filter((p) => p.status === 'Menunggu').length,
-    [dataset]
-  );
+  const pendingNonAnggotaCount = useMemo(() => {
+    const pengajuan = (dataset?.pembiayaanNonAnggota || []).filter(
+      (p) => p.status === 'Menunggu'
+    ).length;
+    const konfirmasi = (dataset?.konfirmasiNonAnggota || []).filter(
+      (k) => k.status === 'Menunggu'
+    ).length;
+    return pengajuan + konfirmasi;
+  }, [dataset]);
 
   useEffect(() => {
     if (
@@ -2913,7 +3153,7 @@ export default function App() {
     ) {
       showToast(
         'success',
-        'Ada pengajuan pembiayaan barang baru dari non-anggota! Cek menu Pembiayaan Non-Anggota.'
+        'Ada pengajuan atau setor cicilan baru dari non-anggota! Cek menu Pembiayaan Non-Anggota.'
       );
     }
     prevPendingNonAnggotaCountRef.current = pendingNonAnggotaCount;
@@ -3069,6 +3309,8 @@ export default function App() {
           onRegisterMember={handleRegisterMember}
           onPortalRegister={handlePortalRegister}
           onNonAnggotaApply={handlePortalNonAnggotaApply}
+          onNonAnggotaCheck={handlePortalNonAnggotaCheck}
+          onNonAnggotaPayConfirm={handlePortalNonAnggotaPayConfirm}
           loginError={loginError}
         />
 
@@ -4060,6 +4302,8 @@ export default function App() {
               onAccPembiayaan={handleAccPembiayaanNonAnggota}
               onTolakPembiayaan={handleTolakPembiayaanNonAnggota}
               onBayarAngsuran={handleBayarAngsuranNonAnggota}
+              onAccKonfirmasiCicilan={handleAccKonfirmasiNonAnggota}
+              onTolakKonfirmasiCicilan={handleTolakKonfirmasiNonAnggota}
               onDeletePembiayaan={handleDeletePembiayaanNonAnggota}
             />
           )}

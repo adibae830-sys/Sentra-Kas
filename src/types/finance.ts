@@ -137,6 +137,50 @@ export interface AngsuranNonAnggota {
   rowIndex: number;
 }
 
+export interface KonfirmasiNonAnggota {
+  idKonfirmasi: string;
+  tanggal: string;
+  idPembiayaan: string;
+  namaPemohon: string;
+  nohp: string;
+  jumlah: number;
+  metodeBayar: string;
+  keterangan: string;
+  status: string;
+  diprosesOleh: string;
+  rowIndex: number;
+}
+
+export interface NonAnggotaLookupResult {
+  contract: {
+    idPembiayaan: string;
+    tanggal: string;
+    namaPemohon: string;
+    namaBarang: string;
+    totalPembiayaan: number;
+    tenor: number;
+    cicilanPerBulan: number;
+    totalDibayar: number;
+    sisa: number;
+    status: string;
+  };
+  riwayatAngsuran: Array<{
+    idAngsuran: string;
+    tanggal: string;
+    angsuranKe: number;
+    jumlah: number;
+    sisa: number;
+  }>;
+  riwayatKonfirmasi: Array<{
+    idKonfirmasi: string;
+    tanggal: string;
+    jumlah: number;
+    metodeBayar: string;
+    keterangan: string;
+    status: string;
+  }>;
+}
+
 export interface FinanceDataset {
   spreadsheetTitle: string;
   spreadsheetId: string;
@@ -153,6 +197,7 @@ export interface FinanceDataset {
   konfirmasiSetoran: KonfirmasiSetoran[];
   pembiayaanNonAnggota: PembiayaanNonAnggota[];
   angsuranNonAnggota: AngsuranNonAnggota[];
+  konfirmasiNonAnggota: KonfirmasiNonAnggota[];
 }
 
 export interface MemberSummary {
