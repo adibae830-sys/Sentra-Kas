@@ -290,3 +290,135 @@ export async function sendSetoranEmailNotification(payload: SetoranEmailPayload)
   }
   return { ok: true, sent: true, provider: 'resend' };
 }
+
+export interface NonAnggotaEmailPayload {
+  idPembiayaan: string;
+  namaPemohon: string;
+  nohp: string;
+  namaBarang: string;
+  hargaBarang: number;
+  marginPersen: number;
+  totalPembiayaan: number;
+  tenor: number;
+  estimasiCicilan: number;
+  tanggal?: string;
+  appUrl?: string;
+}
+
+export async function sendNonAnggotaPembiayaanEmailNotification(
+  payload: NonAnggotaEmailPayload
+): Promise<{ ok: boolean; sent: boolean; provider: string; skipped?: boolean; error?: string }> {
+  const cfg = getEmailConfig();
+  const recipient = cfg.adminNotifyEmail;
+  if (!cfg.configured || !recipient) {
+    return { ok: true, sent: false, skipped: true, provider: cfg.provider };
+  }
+
+  const appUrlClean =
+    cleanEnv(payload.appUrl) || cleanEnv(process.env.APP_URL) || 'https://sentra-kas.vercel.app';
+  const subject = `[KSP SENTRA] Pengajuan Barang Non-Anggota · ${payload.namaPemohon} (${formatRupiahServer(payload.totalPembiayaan)})`;
+  const textLines = [
+    'PENGAJUAN PEMBIAYAAN BARANG NON-ANGGOTA — KSP SENTRA',
+    '',
+    `• ID Pengajuan   : ${payload.idPembiayaan}`,
+    `• Pemohon        : ${payload.namaPemohon}`,
+    `• No HP / WA     : ${payload.nohp}`,
+    `• Barang         : ${payload.namaBarang}`,
+    `• Harga Barang   : ${formatRupiahServer(payload.hargaBarang)}`,
+    `• Margin (${payload.marginPersen}%)   : ${formatRupiahServer(payload.totalPembiayaan - payload.hargaBarang)}`,
+    `• Total Jual     : ${formatRupiahServer(payload.totalPembiayaan)}`,
+    `• Tenor          : ${payload.tenor} bulan (~${formatRupiahServer(payload.estimasiCicilan)}/bln)`,
+    '',
+    `Silakan login sebagai Administrator lalu buka menu Pembiayaan Non-Anggota untuk ACC atau Tolak:`,
+    appUrlClean,
+  ];
+
+  const html = `
+<!DOCTYPE html>
+<html lang="id">
+  <body style="margin:0;padding:24px;background-color:#F4F6F3;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0F172A;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;margin:0 auto;background:#FFFFFF;border-radius:16px;overflow:hidden;border:1px solid #E2E8F0;">
+      <tr>
+        <td style="background:linear-gradient(135deg,#103D1B,#1E5B2A);padding:20px 24px;color:#FFFFFF;">
+          <p style="margin:0;font-size:11px;font-weight:700;letter-spacing:1.4px;color:#FCD34D;text-transform:uppercase;">
+            Khusus Administrator · KSP SENTRA
+          </p>
+          <h1 style="margin:6px 0 0;font-size:19px;font-weight:800;line-height:1.3;">
+            Pengajuan Pembiayaan Non-Anggota
+          </h1>
+        </td>
+      </tr>
+      <tr>
+        <td style="padding:22px 24px;">
+          <p style="margin:0 0 16px;font-size:13px;line-height:1.6;color:#334155;">
+            Ada pemohon non-anggota yang baru saja mengirim pengajuan pembiayaan pembelian barang dan menunggu persetujuan <strong>Administrator</strong>.
+          </p>
+          <div style="background:#F4FAF5;border:1px solid #BBF7D0;border-radius:12px;padding:14px 16px;margin-bottom:16px;">
+            <p style="margin:0;font-size:11px;font-weight:700;color:#1E5B2A;text-transform:uppercase;">Total Pembiayaan (Margin ${escapeHtml(String(payload.marginPersen))}%)</p>
+            <p style="margin:4px 0 0;font-size:22px;font-weight:800;color:#103D1B;font-family:monospace;">
+              ${escapeHtml(formatRupiahServer(payload.totalPembiayaan))}
+            </p>
+          </div>
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="font-size:13px;border-collapse:collapse;">
+            <tr><td style="padding:7px 0;color:#64748B;width:38%;border-bottom:1px solid #F1F5F9;">Pemohon</td><td style="padding:7px 0;font-weight:700;color:#0F172A;border-bottom:1px solid #F1F5F9;">${escapeHtml(payload.namaPemohon)}</td></tr>
+            <tr><td style="padding:7px 0;color:#64748B;border-bottom:1px solid #F1F5F9;">No. HP / WA</td><td style="padding:7px 0;font-family:monospace;color:#0F172A;border-bottom:1px solid #F1F5F9;">${escapeHtml(payload.nohp)}</td></tr>
+            <tr><td style="padding:7px 0;color:#64748B;border-bottom:1px solid #F1F5F9;">Barang</td><td style="padding:7px 0;font-weight:700;color:#1E5B2A;border-bottom:1px solid #F1F5F9;">${escapeHtml(payload.namaBarang)}</td></tr>
+            <tr><td style="padding:7px 0;color:#64748B;border-bottom:1px solid #F1F5F9;">Perkiraan Modal</td><td style="padding:7px 0;font-family:monospace;color:#0F172A;border-bottom:1px solid #F1F5F9;">${escapeHtml(formatRupiahServer(payload.hargaBarang))}</td></tr>
+            <tr><td style="padding:7px 0;color:#64748B;border-bottom:1px solid #F1F5F9;">Tenor &amp; Cicilan</td><td style="padding:7px 0;color:#0F172A;border-bottom:1px solid #F1F5F9;">${escapeHtml(String(payload.tenor))} bulan (~${escapeHtml(formatRupiahServer(payload.estimasiCicilan))}/bln)</td></tr>
+            <tr><td style="padding:7px 0;color:#64748B;">ID Pengajuan</td><td style="padding:7px 0;font-family:monospace;color:#334155;">${escapeHtml(payload.idPembiayaan)}</td></tr>
+          </table>
+          <div style="margin-top:22px;text-align:center;">
+            <a href="${escapeHtml(appUrlClean)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;background:#1E5B2A;color:#FFFFFF;text-decoration:none;font-weight:700;font-size:13px;padding:12px 22px;border-radius:10px;">
+              Buka Menu Pembiayaan Non-Anggota →
+            </a>
+          </div>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`.trim();
+
+  if (cfg.provider === 'smtp') {
+    const transporter = nodemailer.createTransport({
+      host: cfg.smtpHost,
+      port: cfg.smtpPort,
+      secure: cfg.smtpSecure,
+      auth: { user: cfg.smtpUser, pass: cfg.smtpPass },
+    });
+    await transporter.sendMail({
+      from: cfg.smtpFrom,
+      to: recipient,
+      subject,
+      text: textLines.join('\n'),
+      html,
+    });
+    return { ok: true, sent: true, provider: 'smtp' };
+  }
+
+  const recipients = recipient.split(',').map((s) => s.trim()).filter(Boolean);
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${cfg.resendApiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      from: cfg.resendFrom,
+      to: recipients,
+      subject,
+      text: textLines.join('\n'),
+      html,
+    }),
+  });
+  const data = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
+  if (!res.ok) {
+    return {
+      ok: false,
+      sent: false,
+      provider: 'resend',
+      error: data.message || data.error || `Resend HTTP ${res.status}`,
+    };
+  }
+  return { ok: true, sent: true, provider: 'resend' };
+}
+

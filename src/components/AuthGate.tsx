@@ -11,11 +11,14 @@ import {
   MessageCircle,
   RefreshCw,
   ShieldCheck,
+  ShoppingBag,
   UserPlus,
 } from 'lucide-react';
 import { User } from 'firebase/auth';
+import { rupiah } from '../lib/financeEngine';
 import { extractSpreadsheetId } from '../lib/sheetsApi';
 import { AppUser, FinanceDataset } from '../types/finance';
+import { CurrencyInput } from './CurrencyInput';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -58,6 +61,19 @@ interface AuthGateProps {
     username: string;
     password: string;
   }) => Promise<boolean>;
+  onNonAnggotaApply?: (payload: {
+    namaPemohon: string;
+    nohp: string;
+    namaBarang: string;
+    hargaBarang: number;
+    tenor: number;
+  }) => Promise<{
+    ok: boolean;
+    idPembiayaan?: string;
+    totalPembiayaan?: number;
+    estimasiCicilan?: number;
+    error?: string;
+  }>;
   loginError: string | null;
 }
 
@@ -82,9 +98,16 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   onPortalLogin,
   onRegisterMember,
   onPortalRegister,
+  onNonAnggotaApply,
   loginError,
 }) => {
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const initialMode: 'login' | 'register' | 'nonAnggota' =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('pengajuan') === 'non-anggota'
+      ? 'nonAnggota'
+      : 'login';
+
+  const [mode, setMode] = useState<'login' | 'register' | 'nonAnggota'>(initialMode);
   const [preferGoogleAuth, setPreferGoogleAuth] = useState(false);
   const [showSheetSettings, setShowSheetSettings] = useState(false);
 
@@ -96,6 +119,21 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   const [regNohp, setRegNohp] = useState('');
   const [regUsername, setRegUsername] = useState('');
   const [regPassword, setRegPassword] = useState('');
+
+  const [naNama, setNaNama] = useState('');
+  const [naNohp, setNaNohp] = useState('');
+  const [naBarang, setNaBarang] = useState('');
+  const [naHarga, setNaHarga] = useState('');
+  const [naTenor, setNaTenor] = useState('6');
+  const [naError, setNaError] = useState<string | null>(null);
+  const [naSuccess, setNaSuccess] = useState<{
+    idPembiayaan: string;
+    namaPemohon: string;
+    namaBarang: string;
+    totalPembiayaan: number;
+    estimasiCicilan: number;
+    tenor: number;
+  } | null>(null);
 
   const resolvedId = extractSpreadsheetId(spreadsheetInput);
   const missingCoreTabs = dataset
@@ -142,6 +180,46 @@ export const AuthGate: React.FC<AuthGateProps> = ({
     }
   };
 
+  const naNumericHarga = Number(naHarga) || 0;
+  const naNumericTenor = Math.max(Math.round(Number(naTenor) || 0), 1);
+  const naNominalMargin = Math.round((naNumericHarga * 20) / 100);
+  const naTotalPembiayaan = naNumericHarga + naNominalMargin;
+  const naEstimasiCicilan =
+    naNumericTenor > 0 ? Math.round(naTotalPembiayaan / naNumericTenor) : 0;
+
+  const handleNonAnggotaSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onNonAnggotaApply) return;
+    setNaError(null);
+    if (!naNama.trim() || !naNohp.trim() || !naBarang.trim() || naNumericHarga <= 0) {
+      setNaError('Lengkapi nama, nomor WhatsApp, nama barang, dan perkiraan harga barang.');
+      return;
+    }
+    const res = await onNonAnggotaApply({
+      namaPemohon: naNama.trim(),
+      nohp: naNohp.trim(),
+      namaBarang: naBarang.trim(),
+      hargaBarang: naNumericHarga,
+      tenor: naNumericTenor,
+    });
+    if (!res.ok) {
+      setNaError(res.error || 'Gagal mengirim pengajuan pembiayaan.');
+      return;
+    }
+    setNaSuccess({
+      idPembiayaan: res.idPembiayaan || 'PBN',
+      namaPemohon: naNama.trim(),
+      namaBarang: naBarang.trim(),
+      totalPembiayaan: res.totalPembiayaan ?? naTotalPembiayaan,
+      estimasiCicilan: res.estimasiCicilan ?? naEstimasiCicilan,
+      tenor: naNumericTenor,
+    });
+    setNaNama('');
+    setNaNohp('');
+    setNaBarang('');
+    setNaHarga('');
+  };
+
   const quickUsers: AppUser[] = dataset?.users.filter((u) => u.status === 'Aktif') || [];
 
   return (
@@ -182,14 +260,22 @@ export const AuthGate: React.FC<AuthGateProps> = ({
 
           <div className="relative mx-auto mt-6 w-full max-w-md sm:mt-8">
             <p className="text-[11px] font-bold tracking-[0.14em] text-amber-300 uppercase">
-              Portal Keuangan Anggota
+              {useDirectPortal && mode === 'nonAnggota'
+                ? 'Pembiayaan Pembelian Barang'
+                : 'Portal Keuangan Anggota'}
             </p>
             <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
-              {savedSession ? `Halo, ${savedSession.nama}` : 'Selamat Datang'}
+              {useDirectPortal && mode === 'nonAnggota'
+                ? 'Pengajuan Non-Anggota'
+                : savedSession
+                  ? `Halo, ${savedSession.nama}`
+                  : 'Selamat Datang'}
             </h1>
             <p className="mt-1 text-xs leading-relaxed text-emerald-50/90 sm:text-sm">
               {useDirectPortal
-                ? 'Masuk langsung dengan username & password akun Anda.'
+                ? mode === 'nonAnggota'
+                  ? 'Ajukan pembiayaan pembelian barang tanpa perlu mendaftar sebagai anggota.'
+                  : 'Masuk langsung dengan username & password akun Anda.'
                 : needsGoogleAuth
                   ? 'Masuk dengan akun Google untuk mengakses buku kas & mutasi.'
                   : 'Silakan masuk menggunakan akun peran Anda.'}
@@ -264,8 +350,25 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                         Login via Google Admin
                       </button>
                     </div>
+
+                    {onNonAnggotaApply && (
+                      <div className="border-t border-slate-100 pt-3">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNaError(null);
+                            setNaSuccess(null);
+                            setMode('nonAnggota');
+                          }}
+                          className="flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-[#F4FAF5] px-3.5 py-2.5 text-xs font-semibold text-[#1E5B2A] transition-colors hover:bg-[#EAF4EC]"
+                        >
+                          <ShoppingBag className="h-4 w-4" />
+                          Ajukan Pembiayaan Barang (Non-Anggota)
+                        </button>
+                      </div>
+                    )}
                   </form>
-                ) : (
+                ) : mode === 'register' ? (
                   <form onSubmit={handleRegisterSubmit} className="space-y-3">
                     <p className="text-sm font-bold text-slate-900">Daftar Anggota Baru</p>
 
@@ -357,6 +460,202 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                         className="min-h-[44px] flex-1 rounded-xl bg-[#1E5B2A] px-4 py-2 text-sm font-semibold text-white hover:bg-[#154620] disabled:opacity-60"
                       >
                         {isPortalSubmitting ? 'Mendaftar...' : 'Daftar'}
+                      </button>
+                    </div>
+                  </form>
+                ) : naSuccess ? (
+                  <div className="space-y-4">
+                    <div className="rounded-2xl border border-emerald-200 bg-[#F4FAF5] p-4 text-center">
+                      <CheckCircle2 className="mx-auto h-9 w-9 text-[#1E5B2A]" />
+                      <h3 className="mt-2 text-base font-bold text-[#103D1B]">
+                        Pengajuan Berhasil Dikirim!
+                      </h3>
+                      <p className="mt-1 text-xs text-slate-600">
+                        Permohonan Anda atas nama <strong>{naSuccess.namaPemohon}</strong> telah diteruskan ke Administrator KSP SENTRA.
+                      </p>
+                      <div className="mt-3 space-y-1 rounded-xl border border-emerald-200/80 bg-white p-3 text-left text-xs">
+                        <div className="flex justify-between">
+                          <span className="text-slate-500">ID Pengajuan</span>
+                          <span className="font-mono font-bold text-slate-900">
+                            {naSuccess.idPembiayaan}
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-slate-500">Barang</span>
+                          <span className="font-semibold text-slate-900">
+                            {naSuccess.namaBarang}
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-slate-500">Total Pembiayaan</span>
+                          <span className="font-mono font-bold text-[#1E5B2A]">
+                            {rupiah(naSuccess.totalPembiayaan)}
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-slate-500">
+                            Estimasi Cicilan ({naSuccess.tenor}x)
+                          </span>
+                          <span className="font-mono font-bold text-slate-900">
+                            {rupiah(naSuccess.estimasiCicilan)} / bln
+                          </span>
+                        </div>
+                      </div>
+                      <p className="mt-3 text-[11px] text-slate-500">
+                        Admin akan menghubungi nomor WhatsApp Anda setelah meninjau pengajuan.
+                      </p>
+                    </div>
+
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setNaSuccess(null)}
+                        className="min-h-[42px] flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        Ajukan Barang Lain
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNaSuccess(null);
+                          setMode('login');
+                        }}
+                        className="min-h-[42px] flex-1 rounded-xl bg-[#1E5B2A] px-3 py-2 text-xs font-semibold text-white hover:bg-[#154620]"
+                      >
+                        Halaman Masuk
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <form onSubmit={handleNonAnggotaSubmit} className="space-y-3">
+                    <div className="flex items-center gap-2">
+                      <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#EAF4EC] text-[#1E5B2A]">
+                        <ShoppingBag className="h-4 w-4" />
+                      </span>
+                      <div>
+                        <p className="text-sm font-bold text-slate-900">
+                          Pengajuan Pembiayaan Barang
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          Khusus non-anggota · Tanpa perlu login akun
+                        </p>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">
+                        Nama Lengkap Pemohon
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={naNama}
+                        onChange={(e) => setNaNama(e.target.value)}
+                        placeholder="Contoh: Budi Santoso"
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">
+                        No. HP / WhatsApp Aktif
+                      </label>
+                      <input
+                        type="tel"
+                        required
+                        value={naNohp}
+                        onChange={(e) => setNaNohp(e.target.value)}
+                        placeholder="0812xxxxxxxx"
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">
+                        Nama / Spesifikasi Barang yang Diajukan
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={naBarang}
+                        onChange={(e) => setNaBarang(e.target.value)}
+                        placeholder="Contoh: Kulkas 2 Pintu / Laptop / HP"
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-xs font-semibold text-slate-700">
+                          Perkiraan Harga Barang (Rp)
+                        </label>
+                        <CurrencyInput
+                          required
+                          value={naHarga}
+                          onValueChange={(digits) => setNaHarga(digits)}
+                          placeholder="2.000.000"
+                          className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-xs font-semibold text-slate-700">
+                          Tenor Cicilan (Bulan)
+                        </label>
+                        <select
+                          value={naTenor}
+                          onChange={(e) => setNaTenor(e.target.value)}
+                          className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                        >
+                          <option value="3">3 Bulan</option>
+                          <option value="6">6 Bulan</option>
+                          <option value="10">10 Bulan</option>
+                          <option value="12">12 Bulan</option>
+                          <option value="18">18 Bulan</option>
+                          <option value="24">24 Bulan</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    {naNumericHarga > 0 && (
+                      <div className="space-y-1 rounded-xl border border-emerald-200 bg-[#F4FAF5] p-3 text-xs">
+                        <div className="flex justify-between text-slate-600">
+                          <span>Perkiraan Harga Barang</span>
+                          <span className="font-mono font-semibold text-slate-900">
+                            {rupiah(naNumericHarga)}
+                          </span>
+                        </div>
+                        <div className="flex justify-between text-[#1E5B2A]">
+                          <span>Margin Pembiayaan (20%)</span>
+                          <span className="font-mono font-bold">+ {rupiah(naNominalMargin)}</span>
+                        </div>
+                        <div className="flex justify-between border-t border-emerald-200/80 pt-1 font-bold text-[#103D1B]">
+                          <span>Estimasi Cicilan ({naNumericTenor} bln)</span>
+                          <span className="font-mono">{rupiah(naEstimasiCicilan)} / bln</span>
+                        </div>
+                      </div>
+                    )}
+
+                    {naError && (
+                      <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                        {naError}
+                      </div>
+                    )}
+
+                    <div className="flex items-center gap-2.5 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setMode('login')}
+                        disabled={isPortalSubmitting}
+                        className="min-h-[44px] flex-1 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        Kembali
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={isPortalSubmitting}
+                        className="min-h-[44px] flex-1 rounded-xl bg-[#1E5B2A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#154620] disabled:opacity-60"
+                      >
+                        {isPortalSubmitting ? 'Mengirim...' : 'Kirim Pengajuan'}
                       </button>
                     </div>
                   </form>

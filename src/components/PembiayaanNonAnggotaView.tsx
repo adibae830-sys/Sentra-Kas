@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   Check,
+  Copy,
   CreditCard,
   Lock,
   MessageCircle,
@@ -60,6 +61,22 @@ export const PembiayaanNonAnggotaView: React.FC<PembiayaanNonAnggotaViewProps> =
   const [payTarget, setPayTarget] = useState<PembiayaanNonAnggota | null>(null);
   const [payAmount, setPayAmount] = useState('');
   const [payCatatKasMasuk, setPayCatatKasMasuk] = useState(true);
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  const shareApplyUrl =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}/?pengajuan=non-anggota`
+      : '/?pengajuan=non-anggota';
+
+  const handleCopyApplyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(shareApplyUrl);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2500);
+    } catch {
+      // Ignore clipboard failure
+    }
+  };
 
   const numericHarga = Number(hargaBarang) || 0;
   const numericMarginPct = Math.max(Number(marginPersen) || 0, 0);
@@ -155,7 +172,7 @@ export const PembiayaanNonAnggotaView: React.FC<PembiayaanNonAnggotaViewProps> =
 
   return (
     <div className="space-y-6">
-      {/* Admin-only Notice + KPI Cards */}
+      {/* Admin-only Notice + Shareable Public Form Link */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-[#F4FAF5] px-4 py-3 text-xs text-[#103D1B]">
         <div className="flex items-center gap-2.5">
           <Lock className="h-4 w-4 shrink-0 text-[#1E5B2A]" />
@@ -163,6 +180,14 @@ export const PembiayaanNonAnggotaView: React.FC<PembiayaanNonAnggotaViewProps> =
             <strong>Akses Khusus Administrator:</strong> Fitur pembiayaan pembelian barang bagi non-anggota dengan margin keuntungan (default <strong>20%</strong>) ini tersembunyi dari Bendahara &amp; Anggota.
           </span>
         </div>
+        <button
+          type="button"
+          onClick={handleCopyApplyLink}
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3 py-1.5 text-xs font-semibold text-[#1E5B2A] shadow-2xs transition-colors hover:bg-[#EAF4EC]"
+        >
+          {copiedLink ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+          {copiedLink ? 'Link Pengajuan Disalin!' : 'Salin Link Form Non-Anggota'}
+        </button>
       </div>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">

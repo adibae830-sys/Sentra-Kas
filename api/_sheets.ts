@@ -859,6 +859,81 @@ export async function executePortalRegister(params: {
   };
 }
 
+export async function executePortalNonAnggotaApply(params: {
+  spreadsheetId?: string;
+  namaPemohon?: string;
+  nohp?: string;
+  namaBarang?: string;
+  hargaBarang?: number | string;
+  tenor?: number | string;
+}) {
+  const spreadsheetId = extractSpreadsheetId(params.spreadsheetId);
+  const namaPemohon = String(params.namaPemohon || '').trim();
+  const nohp = String(params.nohp || '').trim();
+  const namaBarang = String(params.namaBarang || '').trim();
+  const hargaBarang = Math.round(toNumber(params.hargaBarang));
+  const tenor = Math.round(toNumber(params.tenor));
+
+  if (!namaPemohon || !nohp || !namaBarang || hargaBarang <= 0 || tenor < 1 || tenor > 60) {
+    return {
+      status: 400,
+      body: {
+        error:
+          'Nama pemohon, No. HP/WA, nama barang, perkiraan harga (> 0), dan tenor (1–60 bulan) wajib diisi dengan benar.',
+      },
+    };
+  }
+
+  const MARGIN_PERSEN = 20;
+  const nominalMargin = Math.round((hargaBarang * MARGIN_PERSEN) / 100);
+  const totalPembiayaan = hargaBarang + nominalMargin;
+  const estimasiCicilan = Math.round(totalPembiayaan / tenor);
+  const idPembiayaan = 'PBN-' + Date.now();
+  const now = new Date().toISOString().slice(0, 16).replace('T', ' ');
+
+  const dataset = await loadAllFinanceDataServer(spreadsheetId);
+  const token = await getServiceAccountAccessToken();
+
+  if (
+    !dataset.availableTabs.includes('PembiayaanNonAnggota') ||
+    !dataset.availableTabs.includes('AngsuranNonAnggota')
+  ) {
+    await ensureDatabaseStructureServer(spreadsheetId, token);
+  }
+
+  await appendRowServer(spreadsheetId, token, 'PembiayaanNonAnggota', [
+    idPembiayaan,
+    now,
+    namaPemohon,
+    nohp,
+    namaBarang,
+    hargaBarang,
+    MARGIN_PERSEN,
+    totalPembiayaan,
+    tenor,
+    0,
+    totalPembiayaan,
+    'Menunggu',
+  ]);
+
+  return {
+    status: 200,
+    body: {
+      success: true,
+      idPembiayaan,
+      namaPemohon,
+      nohp,
+      namaBarang,
+      hargaBarang,
+      marginPersen: MARGIN_PERSEN,
+      totalPembiayaan,
+      tenor,
+      estimasiCicilan,
+      tanggal: now,
+    },
+  };
+}
+
 export async function executePortalMutate(params: {
   spreadsheetId?: string;
   authHeader?: string | null;

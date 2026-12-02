@@ -6,6 +6,7 @@ import dotenv from 'dotenv';
 import {
   executePortalLogin,
   executePortalMutate,
+  executePortalNonAnggotaApply,
   executePortalRefresh,
   executePortalRegister,
   getServiceAccountConfig,
@@ -13,6 +14,7 @@ import {
 import { executeGenerateTts, isTtsConfigured } from './api/_tts.ts';
 import {
   getEmailConfig,
+  sendNonAnggotaPembiayaanEmailNotification,
   sendSetoranEmailNotification,
   type SetoranEmailPayload,
 } from './api/_email.ts';
@@ -312,11 +314,34 @@ async function startServer() {
 
   app.post('/api/sheets/register', async (req, res) => {
     try {
+      if (req.body?.type === 'nonAnggotaApply') {
+        const result = await executePortalNonAnggotaApply(req.body || {});
+        if (result.status === 200 && result.body && 'idPembiayaan' in result.body) {
+          const b = result.body as {
+            idPembiayaan: string;
+            namaPemohon: string;
+            nohp: string;
+            namaBarang: string;
+            hargaBarang: number;
+            marginPersen: number;
+            totalPembiayaan: number;
+            tenor: number;
+            estimasiCicilan: number;
+            tanggal: string;
+          };
+          await sendNonAnggotaPembiayaanEmailNotification({
+            ...b,
+            appUrl: req.body?.appUrl,
+          }).catch(() => {});
+        }
+        return res.status(result.status).json(result.body);
+      }
+
       const result = await executePortalRegister(req.body || {});
       return res.status(result.status).json(result.body);
     } catch (err) {
       return res.status(500).json({
-        error: err instanceof Error ? err.message : 'Gagal mendaftarkan anggota.',
+        error: err instanceof Error ? err.message : 'Gagal memproses pendaftaran.',
       });
     }
   });

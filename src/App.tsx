@@ -302,6 +302,7 @@ export default function App() {
   const isBackgroundSyncingRef = useRef(false);
   const lastSilentSyncAtRef = useRef(0);
   const prevPendingSetoranCountRef = useRef<number | null>(null);
+  const prevPendingNonAnggotaCountRef = useRef<number | null>(null);
   const syncGuardRef = useRef({
     isMutating: false,
     isLoadingSheet: false,
@@ -833,6 +834,57 @@ export default function App() {
     } catch {
       setLoginError('Gagal terhubung ke server pendaftaran.');
       return false;
+    } finally {
+      setIsPortalSubmitting(false);
+    }
+  };
+
+  const handlePortalNonAnggotaApply = async (payload: {
+    namaPemohon: string;
+    nohp: string;
+    namaBarang: string;
+    hargaBarang: number;
+    tenor: number;
+  }): Promise<{
+    ok: boolean;
+    idPembiayaan?: string;
+    totalPembiayaan?: number;
+    estimasiCicilan?: number;
+    error?: string;
+  }> => {
+    setIsPortalSubmitting(true);
+    try {
+      const res = await fetch('/api/sheets/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'nonAnggotaApply',
+          spreadsheetId: activeSpreadsheetId,
+          appUrl: typeof window !== 'undefined' ? window.location.origin : undefined,
+          ...payload,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        idPembiayaan?: string;
+        totalPembiayaan?: number;
+        estimasiCicilan?: number;
+        error?: string;
+      };
+      if (!res.ok || !data.success) {
+        return {
+          ok: false,
+          error: data.error || 'Gagal mengirim pengajuan pembiayaan. Silakan coba lagi.',
+        };
+      }
+      return {
+        ok: true,
+        idPembiayaan: data.idPembiayaan,
+        totalPembiayaan: data.totalPembiayaan,
+        estimasiCicilan: data.estimasiCicilan,
+      };
+    } catch {
+      return { ok: false, error: 'Gagal terhubung ke server pengajuan.' };
     } finally {
       setIsPortalSubmitting(false);
     }
@@ -2849,6 +2901,24 @@ export default function App() {
     prevPendingSetoranCountRef.current = pendingSetoranCount;
   }, [pendingSetoranCount, sessionUser, isMutating, showToast]);
 
+  useEffect(() => {
+    if (!sessionUser || sessionUser.role !== 'Administrator') {
+      prevPendingNonAnggotaCountRef.current = null;
+      return;
+    }
+    if (
+      prevPendingNonAnggotaCountRef.current !== null &&
+      pendingNonAnggotaCount > prevPendingNonAnggotaCountRef.current &&
+      !isMutating
+    ) {
+      showToast(
+        'success',
+        'Ada pengajuan pembiayaan barang baru dari non-anggota! Cek menu Pembiayaan Non-Anggota.'
+      );
+    }
+    prevPendingNonAnggotaCountRef.current = pendingNonAnggotaCount;
+  }, [pendingNonAnggotaCount, sessionUser, isMutating, showToast]);
+
   const myPendingSetoranCount = useMemo(() => {
     if (!sessionUser?.idAnggota) return 0;
     return (dataset?.konfirmasiSetoran || []).filter(
@@ -2998,6 +3068,7 @@ export default function App() {
           onPortalLogin={handlePortalLogin}
           onRegisterMember={handleRegisterMember}
           onPortalRegister={handlePortalRegister}
+          onNonAnggotaApply={handlePortalNonAnggotaApply}
           loginError={loginError}
         />
 
