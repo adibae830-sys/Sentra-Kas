@@ -801,45 +801,6 @@ export default function App() {
     }
   };
 
-  const handlePortalRegister = async (payload: {
-    nama: string;
-    alamat: string;
-    nohp: string;
-    username: string;
-    password: string;
-  }): Promise<boolean> => {
-    setLoginError(null);
-    setIsPortalSubmitting(true);
-    try {
-      const res = await fetch('/api/sheets/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          spreadsheetId: activeSpreadsheetId,
-          ...payload,
-        }),
-      });
-      const data = (await res.json().catch(() => ({}))) as {
-        success?: boolean;
-        idAnggota?: string;
-        error?: string;
-      };
-      if (!res.ok || !data.success) {
-        setLoginError(data.error || 'Pendaftaran anggota gagal. Silakan coba lagi.');
-        return false;
-      }
-      showToast(
-        'success',
-        `Pendaftaran berhasil (${data.idAnggota}). Silakan masuk dengan akun Anda.`
-      );
-      return true;
-    } catch {
-      setLoginError('Gagal terhubung ke server pendaftaran.');
-      return false;
-    } finally {
-      setIsPortalSubmitting(false);
-    }
-  };
 
   const handlePortalNonAnggotaApply = async (payload: {
     namaPemohon: string;
@@ -893,7 +854,6 @@ export default function App() {
   };
 
   const handlePortalNonAnggotaCheck = async (payload: {
-    idPembiayaan: string;
     nohp: string;
   }): Promise<{ ok: boolean; data?: NonAnggotaLookupResult; error?: string }> => {
     setIsPortalSubmitting(true);
@@ -911,15 +871,14 @@ export default function App() {
         success?: boolean;
         error?: string;
       };
-      if (!res.ok || !data.success || !data.contract) {
+      if (!res.ok || !data.success || !Array.isArray(data.contracts) || data.contracts.length === 0) {
         return { ok: false, error: data.error || 'Data pembiayaan tidak ditemukan.' };
       }
       return {
         ok: true,
         data: {
-          contract: data.contract,
-          riwayatAngsuran: data.riwayatAngsuran || [],
-          riwayatKonfirmasi: data.riwayatKonfirmasi || [],
+          namaPemohon: data.namaPemohon || data.contracts[0].contract.namaPemohon,
+          contracts: data.contracts,
         },
       };
     } catch {
@@ -1085,58 +1044,6 @@ export default function App() {
     }
   };
 
-  // Daftar Anggota Mandiri
-  const handleRegisterMember = (payload: {
-    nama: string;
-    alamat: string;
-    nohp: string;
-    username: string;
-    password: string;
-  }) => {
-    if (!dataset) return;
-    setLoginError(null);
-
-    const exists = dataset.users.some((u) => u.username === payload.username.trim());
-    if (exists) {
-      setLoginError('Username sudah digunakan. Silakan pilih username lain.');
-      return;
-    }
-
-    const newId = 'AGT-' + Date.now();
-    openConfirm({
-      title: 'Daftarkan Anggota Baru ke Spreadsheet?',
-      description:
-        'Data anggota dan akun login baru akan ditambahkan ke sheet Anggota dan sheet Users.',
-      details: [
-        `ID Anggota: ${newId}`,
-        `Nama: ${payload.nama}`,
-        `No HP / WA: ${payload.nohp}`,
-        `Username: ${payload.username}`,
-      ],
-      confirmLabel: 'Ya, Daftarkan',
-      onConfirm: () =>
-        runConfirmedMutation(async () => {
-          const token = getActiveSheetToken()!;
-          const now = nowIsoShort();
-          await appendRow(activeSpreadsheetId, token, 'Anggota', [
-            newId,
-            payload.nama.trim(),
-            payload.alamat.trim(),
-            payload.nohp.trim(),
-            now,
-            'Aktif',
-          ]);
-          await appendRow(activeSpreadsheetId, token, 'Users', [
-            payload.username.trim(),
-            payload.password.trim(),
-            payload.nama.trim(),
-            'Anggota',
-            'Aktif',
-            newId,
-          ]);
-        }, `Pendaftaran berhasil (ID: ${newId}). Silakan login menggunakan akun Anda.`),
-    });
-  };
 
   // Anggota CRUD
   const handleSaveAnggota = (payload: { nama: string; alamat: string; nohp: string }) => {
@@ -3345,8 +3252,6 @@ export default function App() {
           onRequestSetupDatabase={handleRequestSetupDatabase}
           onAppLogin={handleAppLogin}
           onPortalLogin={handlePortalLogin}
-          onRegisterMember={handleRegisterMember}
-          onPortalRegister={handlePortalRegister}
           onNonAnggotaApply={handlePortalNonAnggotaApply}
           onNonAnggotaCheck={handlePortalNonAnggotaCheck}
           onNonAnggotaPayConfirm={handlePortalNonAnggotaPayConfirm}

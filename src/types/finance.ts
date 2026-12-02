@@ -151,7 +151,7 @@ export interface KonfirmasiNonAnggota {
   rowIndex: number;
 }
 
-export interface NonAnggotaLookupResult {
+export interface NonAnggotaContractDetail {
   contract: {
     idPembiayaan: string;
     tanggal: string;
@@ -179,6 +179,11 @@ export interface NonAnggotaLookupResult {
     keterangan: string;
     status: string;
   }>;
+}
+
+export interface NonAnggotaLookupResult {
+  namaPemohon: string;
+  contracts: NonAnggotaContractDetail[];
 }
 
 export interface FinanceDataset {

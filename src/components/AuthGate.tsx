@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clock,
   Copy,
   CreditCard,
   Download,
@@ -19,7 +20,6 @@ import {
   Search,
   ShieldCheck,
   ShoppingBag,
-  UserPlus,
 } from 'lucide-react';
 import { User } from 'firebase/auth';
 import { formatTanggalId, rupiah } from '../lib/financeEngine';
@@ -62,20 +62,6 @@ interface AuthGateProps {
   onRequestSetupDatabase: () => void;
   onAppLogin: (username: string, password: string) => void;
   onPortalLogin: (username: string, password: string) => Promise<void>;
-  onRegisterMember: (payload: {
-    nama: string;
-    alamat: string;
-    nohp: string;
-    username: string;
-    password: string;
-  }) => void;
-  onPortalRegister: (payload: {
-    nama: string;
-    alamat: string;
-    nohp: string;
-    username: string;
-    password: string;
-  }) => Promise<boolean>;
   onNonAnggotaApply?: (payload: {
     namaPemohon: string;
     nohp: string;
@@ -90,7 +76,6 @@ interface AuthGateProps {
     error?: string;
   }>;
   onNonAnggotaCheck?: (payload: {
-    idPembiayaan: string;
     nohp: string;
   }) => Promise<{ ok: boolean; data?: NonAnggotaLookupResult; error?: string }>;
   onNonAnggotaPayConfirm?: (payload: {
@@ -122,8 +107,6 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   onRequestSetupDatabase,
   onAppLogin,
   onPortalLogin,
-  onRegisterMember,
-  onPortalRegister,
   onNonAnggotaApply,
   onNonAnggotaCheck,
   onNonAnggotaPayConfirm,
@@ -131,25 +114,19 @@ export const AuthGate: React.FC<AuthGateProps> = ({
 }) => {
   const urlSearchParams =
     typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
-  const initialMode: 'login' | 'register' | 'nonAnggota' | 'cekCicilan' =
+  const initialMode: 'login' | 'nonAnggota' | 'cekCicilan' =
     urlSearchParams?.get('cek-cicilan') === 'non-anggota'
       ? 'cekCicilan'
       : urlSearchParams?.get('pengajuan') === 'non-anggota'
         ? 'nonAnggota'
         : 'login';
 
-  const [mode, setMode] = useState<'login' | 'register' | 'nonAnggota' | 'cekCicilan'>(initialMode);
+  const [mode, setMode] = useState<'login' | 'nonAnggota' | 'cekCicilan'>(initialMode);
   const [preferGoogleAuth, setPreferGoogleAuth] = useState(false);
   const [showSheetSettings, setShowSheetSettings] = useState(false);
 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-
-  const [regNama, setRegNama] = useState('');
-  const [regAlamat, setRegAlamat] = useState('');
-  const [regNohp, setRegNohp] = useState('');
-  const [regUsername, setRegUsername] = useState('');
-  const [regPassword, setRegPassword] = useState('');
 
   const [naNama, setNaNama] = useState('');
   const [naNohp, setNaNohp] = useState('');
@@ -160,16 +137,18 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   const [naSuccess, setNaSuccess] = useState<{
     idPembiayaan: string;
     namaPemohon: string;
+    nohp: string;
     namaBarang: string;
     totalPembiayaan: number;
     estimasiCicilan: number;
     tenor: number;
   } | null>(null);
 
-  const [cekId, setCekId] = useState(() => urlSearchParams?.get('id') || '');
+  const [preferredContractId] = useState(() => urlSearchParams?.get('id') || '');
   const [cekNohp, setCekNohp] = useState('');
   const [cekError, setCekError] = useState<string | null>(null);
   const [cekResult, setCekResult] = useState<NonAnggotaLookupResult | null>(null);
+  const [selectedContractId, setSelectedContractId] = useState('');
   const [payJumlah, setPayJumlah] = useState('');
   const [payMetode, setPayMetode] = useState<'Transfer Bank' | 'QRIS'>('Transfer Bank');
   const [payKeterangan, setPayKeterangan] = useState('');
@@ -194,32 +173,6 @@ export const AuthGate: React.FC<AuthGateProps> = ({
       await onPortalLogin(username, password);
     } else {
       onAppLogin(username, password);
-    }
-  };
-
-  const handleRegisterSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const payload = {
-      nama: regNama,
-      alamat: regAlamat,
-      nohp: regNohp,
-      username: regUsername,
-      password: regPassword,
-    };
-    if (useDirectPortal) {
-      const ok = await onPortalRegister(payload);
-      if (ok) {
-        setUsername(regUsername);
-        setPassword('');
-        setRegNama('');
-        setRegAlamat('');
-        setRegNohp('');
-        setRegUsername('');
-        setRegPassword('');
-        setMode('login');
-      }
-    } else {
-      onRegisterMember(payload);
     }
   };
 
@@ -252,6 +205,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
     setNaSuccess({
       idPembiayaan: res.idPembiayaan || 'PBN',
       namaPemohon: naNama.trim(),
+      nohp: naNohp.trim(),
       namaBarang: naBarang.trim(),
       totalPembiayaan: res.totalPembiayaan ?? naTotalPembiayaan,
       estimasiCicilan: res.estimasiCicilan ?? naEstimasiCicilan,
@@ -263,41 +217,78 @@ export const AuthGate: React.FC<AuthGateProps> = ({
     setNaHarga('');
   };
 
-  const handleCekCicilanSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const selectedDetail =
+    cekResult?.contracts.find((c) => c.contract.idPembiayaan === selectedContractId) ||
+    cekResult?.contracts[0] ||
+    null;
+
+  const handleSelectContract = (contractId: string) => {
+    setSelectedContractId(contractId);
+    setPayError(null);
+    setPaySuccessId(null);
+    const target = cekResult?.contracts.find((c) => c.contract.idPembiayaan === contractId);
+    if (target) {
+      const defaultPay = Math.min(
+        target.contract.cicilanPerBulan || target.contract.sisa,
+        target.contract.sisa
+      );
+      setPayJumlah(defaultPay > 0 ? String(defaultPay) : '');
+    }
+  };
+
+  const runLookupByPhone = async (phoneVal: string, keepSelectedId?: string) => {
     if (!onNonAnggotaCheck) return;
     setCekError(null);
     setPayError(null);
     setPaySuccessId(null);
-    const res = await onNonAnggotaCheck({
-      idPembiayaan: cekId.trim(),
-      nohp: cekNohp.trim(),
-    });
-    if (!res.ok || !res.data) {
+    const res = await onNonAnggotaCheck({ nohp: phoneVal.trim() });
+    if (!res.ok || !res.data || res.data.contracts.length === 0) {
       setCekResult(null);
-      setCekError(res.error || 'Data cicilan tidak ditemukan.');
+      setSelectedContractId('');
+      setCekError(res.error || 'Data pengajuan atau cicilan tidak ditemukan.');
       return;
     }
     setCekResult(res.data);
+    const targetId =
+      keepSelectedId && res.data.contracts.some((c) => c.contract.idPembiayaan === keepSelectedId)
+        ? keepSelectedId
+        : preferredContractId &&
+            res.data.contracts.some(
+              (c) => c.contract.idPembiayaan.toUpperCase() === preferredContractId.trim().toUpperCase()
+            )
+          ? res.data.contracts.find(
+              (c) => c.contract.idPembiayaan.toUpperCase() === preferredContractId.trim().toUpperCase()
+            )!.contract.idPembiayaan
+          : res.data.contracts[0].contract.idPembiayaan;
+    setSelectedContractId(targetId);
+    const chosen =
+      res.data.contracts.find((c) => c.contract.idPembiayaan === targetId) ||
+      res.data.contracts[0];
     const defaultPay = Math.min(
-      res.data.contract.cicilanPerBulan || res.data.contract.sisa,
-      res.data.contract.sisa
+      chosen.contract.cicilanPerBulan || chosen.contract.sisa,
+      chosen.contract.sisa
     );
     setPayJumlah(defaultPay > 0 ? String(defaultPay) : '');
   };
 
+  const handleCekCicilanSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await runLookupByPhone(cekNohp);
+  };
+
   const handleSetorCicilanNonAnggota = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!onNonAnggotaPayConfirm || !cekResult) return;
+    if (!onNonAnggotaPayConfirm || !selectedDetail) return;
     setPayError(null);
     setPaySuccessId(null);
     const nominal = Number(payJumlah) || 0;
-    if (nominal <= 0 || nominal > cekResult.contract.sisa) {
-      setPayError(`Nominal harus antara Rp 1 s.d. ${rupiah(cekResult.contract.sisa)}.`);
+    if (nominal <= 0 || nominal > selectedDetail.contract.sisa) {
+      setPayError(`Nominal harus antara Rp 1 s.d. ${rupiah(selectedDetail.contract.sisa)}.`);
       return;
     }
+    const currentId = selectedDetail.contract.idPembiayaan;
     const res = await onNonAnggotaPayConfirm({
-      idPembiayaan: cekResult.contract.idPembiayaan,
+      idPembiayaan: currentId,
       nohp: cekNohp.trim(),
       jumlah: nominal,
       metodeBayar: payMetode,
@@ -310,12 +301,10 @@ export const AuthGate: React.FC<AuthGateProps> = ({
     setPaySuccessId(res.idKonfirmasi || 'KNON');
     setPayKeterangan('');
     if (onNonAnggotaCheck) {
-      const refreshed = await onNonAnggotaCheck({
-        idPembiayaan: cekResult.contract.idPembiayaan,
-        nohp: cekNohp.trim(),
-      });
+      const refreshed = await onNonAnggotaCheck({ nohp: cekNohp.trim() });
       if (refreshed.ok && refreshed.data) {
         setCekResult(refreshed.data);
+        setSelectedContractId(currentId);
       }
     }
   };
@@ -448,14 +437,9 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                     </button>
 
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
-                      <button
-                        type="button"
-                        onClick={() => setMode('register')}
-                        className="inline-flex items-center gap-1.5 font-semibold text-[#1E5B2A] hover:underline"
-                      >
-                        <UserPlus className="h-3.5 w-3.5" />
-                        Daftar Anggota Baru
-                      </button>
+                      <span className="text-[11px] text-slate-500">
+                        Pendaftaran anggota melalui Admin
+                      </span>
                       <button
                         type="button"
                         onClick={() => setPreferGoogleAuth(true)}
@@ -504,101 +488,6 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                       </div>
                     )}
                   </form>
-                ) : mode === 'register' ? (
-                  <form onSubmit={handleRegisterSubmit} className="space-y-3">
-                    <p className="text-sm font-bold text-slate-900">Daftar Anggota Baru</p>
-
-                    <div>
-                      <label className="mb-1 block text-xs font-semibold text-slate-700">
-                        Nama Lengkap
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={regNama}
-                        onChange={(e) => setRegNama(e.target.value)}
-                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      <div>
-                        <label className="mb-1 block text-xs font-semibold text-slate-700">
-                          No HP / WhatsApp
-                        </label>
-                        <input
-                          type="tel"
-                          required
-                          value={regNohp}
-                          onChange={(e) => setRegNohp(e.target.value)}
-                          placeholder="0812..."
-                          className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-xs font-semibold text-slate-700">
-                          Alamat
-                        </label>
-                        <input
-                          type="text"
-                          value={regAlamat}
-                          onChange={(e) => setRegAlamat(e.target.value)}
-                          className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      <div>
-                        <label className="mb-1 block text-xs font-semibold text-slate-700">
-                          Username
-                        </label>
-                        <input
-                          type="text"
-                          required
-                          value={regUsername}
-                          onChange={(e) => setRegUsername(e.target.value)}
-                          className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-xs font-semibold text-slate-700">
-                          Password
-                        </label>
-                        <input
-                          type="password"
-                          required
-                          value={regPassword}
-                          onChange={(e) => setRegPassword(e.target.value)}
-                          className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                        />
-                      </div>
-                    </div>
-
-                    {loginError && (
-                      <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
-                        {loginError}
-                      </div>
-                    )}
-
-                    <div className="flex items-center gap-2.5 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => setMode('login')}
-                        disabled={isPortalSubmitting}
-                        className="min-h-[44px] flex-1 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-                      >
-                        Kembali
-                      </button>
-                      <button
-                        type="submit"
-                        disabled={isPortalSubmitting}
-                        className="min-h-[44px] flex-1 rounded-xl bg-[#1E5B2A] px-4 py-2 text-sm font-semibold text-white hover:bg-[#154620] disabled:opacity-60"
-                      >
-                        {isPortalSubmitting ? 'Mendaftar...' : 'Daftar'}
-                      </button>
-                    </div>
-                  </form>
                 ) : mode === 'nonAnggota' && naSuccess ? (
                   <div className="space-y-4">
                     <div className="rounded-2xl border border-emerald-200 bg-[#F4FAF5] p-4 text-center">
@@ -638,11 +527,27 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                         </div>
                       </div>
                       <p className="mt-3 text-[11px] text-slate-500">
-                        Admin akan menghubungi nomor WhatsApp Anda setelah meninjau pengajuan.
+                        Admin akan menghubungi nomor WhatsApp Anda setelah meninjau pengajuan. Anda juga dapat memantau status pengajuan kapan saja menggunakan nomor HP Anda.
                       </p>
                     </div>
 
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
+                      {onNonAnggotaCheck && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const phone = naSuccess.nohp;
+                            const createdId = naSuccess.idPembiayaan;
+                            setNaSuccess(null);
+                            setCekNohp(phone);
+                            setMode('cekCicilan');
+                            await runLookupByPhone(phone, createdId);
+                          }}
+                          className="min-h-[42px] flex-1 rounded-xl bg-orange-500 px-3 py-2 text-xs font-semibold text-white hover:bg-orange-600"
+                        >
+                          Cek Status Pengajuan
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => setNaSuccess(null)}
@@ -799,7 +704,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                   <div className="space-y-4">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
-                        <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-50 text-amber-800">
+                        <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-orange-50 text-orange-600">
                           <CreditCard className="h-4 w-4" />
                         </span>
                         <div>
@@ -807,7 +712,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                             Cek &amp; Setor Cicilan Non-Anggota
                           </p>
                           <p className="text-[11px] text-slate-500">
-                            Masukkan No. Kontrak &amp; No. HP terdaftar
+                            Cukup masukkan No. HP / WhatsApp terdaftar
                           </p>
                         </div>
                       </div>
@@ -821,19 +726,6 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                     </div>
 
                     <form onSubmit={handleCekCicilanSubmit} className="space-y-2.5 rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5">
-                      <div>
-                        <label className="mb-1 block text-[11px] font-semibold text-slate-700">
-                          No. Kontrak / ID Pembiayaan
-                        </label>
-                        <input
-                          type="text"
-                          required
-                          value={cekId}
-                          onChange={(e) => setCekId(e.target.value)}
-                          placeholder="Contoh: PBN-173..."
-                          className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900"
-                        />
-                      </div>
                       <div>
                         <label className="mb-1 block text-[11px] font-semibold text-slate-700">
                           No. HP / WhatsApp Saat Pengajuan
@@ -855,37 +747,96 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                       <button
                         type="submit"
                         disabled={isPortalSubmitting}
-                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#1E5B2A] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#154620] disabled:opacity-60"
+                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-orange-500 px-3.5 py-2.5 text-xs font-semibold text-white hover:bg-orange-600 disabled:opacity-60"
                       >
                         <Search className="h-3.5 w-3.5" />
-                        {isPortalSubmitting ? 'Mencari Data...' : 'Cek Tagihan Cicilan'}
+                        {isPortalSubmitting ? 'Mencari Data...' : 'Cek Status & Tagihan Cicilan'}
                       </button>
                     </form>
 
-                    {cekResult && (
+                    {cekResult && selectedDetail && (
                       <div className="space-y-4">
+                        {/* Multi-loan selector when applicant has > 1 pembiayaan */}
+                        {cekResult.contracts.length > 1 && (
+                          <div className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50/80 p-3">
+                            <p className="text-[11px] font-bold text-slate-700">
+                              Ditemukan {cekResult.contracts.length} Pembiayaan ({cekResult.namaPemohon}) — Pilih untuk lihat rincian &amp; bayar:
+                            </p>
+                            <div className="space-y-1.5">
+                              {cekResult.contracts.map((item) => {
+                                const c = item.contract;
+                                const isSelected =
+                                  c.idPembiayaan === selectedDetail.contract.idPembiayaan;
+                                return (
+                                  <button
+                                    key={c.idPembiayaan}
+                                    type="button"
+                                    onClick={() => handleSelectContract(c.idPembiayaan)}
+                                    className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs transition-all ${
+                                      isSelected
+                                        ? 'border-[#1E5B2A] bg-[#F4FAF5] ring-1 ring-[#1E5B2A]'
+                                        : 'border-slate-200 bg-white hover:bg-slate-50'
+                                    }`}
+                                  >
+                                    <div className="min-w-0">
+                                      <p className="truncate font-bold text-slate-900">
+                                        {c.namaBarang}
+                                      </p>
+                                      <p className="font-mono text-[10px] text-slate-500">
+                                        {c.idPembiayaan} · {formatTanggalId(c.tanggal)}
+                                      </p>
+                                    </div>
+                                    <div className="shrink-0 text-right">
+                                      <span
+                                        className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                          c.status === 'Berjalan'
+                                            ? 'bg-emerald-100 text-[#103D1B]'
+                                            : c.status === 'Lunas'
+                                              ? 'bg-emerald-600 text-white'
+                                              : c.status === 'Ditolak'
+                                                ? 'bg-red-100 text-red-700'
+                                                : 'bg-amber-100 text-amber-900'
+                                        }`}
+                                      >
+                                        {c.status}
+                                      </span>
+                                      <p className="mt-0.5 font-mono text-[10px] font-semibold text-slate-700">
+                                        {c.status === 'Menunggu'
+                                          ? `Total ${rupiah(c.totalPembiayaan)}`
+                                          : c.status === 'Lunas'
+                                            ? 'Lunas'
+                                            : `Sisa ${rupiah(c.sisa)}`}
+                                      </p>
+                                    </div>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
                         <div className="rounded-2xl border border-emerald-200 bg-[#F4FAF5] p-3.5 text-xs">
                           <div className="flex items-start justify-between gap-2">
                             <div>
                               <p className="font-bold text-[#103D1B]">
-                                {cekResult.contract.namaPemohon}
+                                {selectedDetail.contract.namaPemohon}
                               </p>
                               <p className="text-[11px] text-slate-600">
-                                {cekResult.contract.namaBarang} · {cekResult.contract.idPembiayaan}
+                                {selectedDetail.contract.namaBarang} · {selectedDetail.contract.idPembiayaan}
                               </p>
                             </div>
                             <span
                               className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
-                                cekResult.contract.status === 'Berjalan'
+                                selectedDetail.contract.status === 'Berjalan'
                                   ? 'bg-emerald-100 text-[#103D1B]'
-                                  : cekResult.contract.status === 'Lunas'
+                                  : selectedDetail.contract.status === 'Lunas'
                                     ? 'bg-emerald-600 text-white'
-                                    : cekResult.contract.status === 'Ditolak'
+                                    : selectedDetail.contract.status === 'Ditolak'
                                       ? 'bg-red-100 text-red-700'
                                       : 'bg-amber-100 text-amber-900'
                               }`}
                             >
-                              {cekResult.contract.status}
+                              {selectedDetail.contract.status}
                             </span>
                           </div>
 
@@ -893,36 +844,66 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                             <div>
                               <p className="text-[10px] text-slate-500">Total Tagihan</p>
                               <p className="font-mono text-[11px] font-bold text-slate-900">
-                                {rupiah(cekResult.contract.totalPembiayaan)}
+                                {rupiah(selectedDetail.contract.totalPembiayaan)}
                               </p>
                             </div>
                             <div>
                               <p className="text-[10px] text-slate-500">Sudah Bayar</p>
                               <p className="font-mono text-[11px] font-bold text-[#1E5B2A]">
-                                {rupiah(cekResult.contract.totalDibayar)}
+                                {rupiah(selectedDetail.contract.totalDibayar)}
                               </p>
                             </div>
                             <div>
                               <p className="text-[10px] text-slate-500">Sisa</p>
                               <p className="font-mono text-[11px] font-bold text-amber-700">
-                                {rupiah(cekResult.contract.sisa)}
+                                {rupiah(selectedDetail.contract.sisa)}
                               </p>
                             </div>
                           </div>
                           <p className="mt-2 text-[11px] text-slate-600">
-                            Cicilan normal: <strong className="font-mono">{rupiah(cekResult.contract.cicilanPerBulan)}</strong> / bln ({cekResult.contract.tenor} bln)
+                            Cicilan normal: <strong className="font-mono">{rupiah(selectedDetail.contract.cicilanPerBulan)}</strong> / bln ({selectedDetail.contract.tenor} bln)
                           </p>
                         </div>
 
-                        {cekResult.contract.status === 'Berjalan' &&
-                          cekResult.contract.sisa > 0 &&
+                        {selectedDetail.contract.status === 'Menunggu' && (
+                          <div className="flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
+                            <Clock className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                            <div>
+                              <p className="font-bold">Menunggu Persetujuan Admin</p>
+                              <p className="mt-0.5 text-[11px] leading-relaxed text-amber-800">
+                                Pengajuan Anda sudah tercatat dan sedang ditinjau oleh Administrator KSP SENTRA. Setelah disetujui (ACC), menu setor cicilan akan aktif di halaman ini.
+                              </p>
+                            </div>
+                          </div>
+                        )}
+
+                        {selectedDetail.contract.status === 'Ditolak' && (
+                          <div className="rounded-2xl border border-red-200 bg-red-50 p-3.5 text-xs text-red-800">
+                            <p className="font-bold">Pengajuan Ditolak</p>
+                            <p className="mt-0.5 text-[11px]">
+                              Pengajuan pembiayaan ini belum dapat disetujui oleh Administrator. Hubungi Admin untuk informasi lebih lanjut.
+                            </p>
+                          </div>
+                        )}
+
+                        {selectedDetail.contract.status === 'Lunas' && (
+                          <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-3.5 text-xs text-[#103D1B]">
+                            <p className="font-bold">Pembiayaan Lunas</p>
+                            <p className="mt-0.5 text-[11px]">
+                              Seluruh tagihan untuk pembiayaan ini telah lunas. Terima kasih.
+                            </p>
+                          </div>
+                        )}
+
+                        {selectedDetail.contract.status === 'Berjalan' &&
+                          selectedDetail.contract.sisa > 0 &&
                           onNonAnggotaPayConfirm && (
                             <form
                               onSubmit={handleSetorCicilanNonAnggota}
                               className="space-y-3 rounded-2xl border border-slate-200 bg-white p-3.5"
                             >
                               <p className="text-xs font-bold text-slate-900">
-                                Setor &amp; Konfirmasi Cicilan
+                                Setor &amp; Konfirmasi Cicilan ({selectedDetail.contract.namaBarang})
                               </p>
 
                               {/* Rekening & QRIS Info */}
@@ -1000,20 +981,20 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                                       setPayJumlah(
                                         String(
                                           Math.min(
-                                            cekResult.contract.cicilanPerBulan ||
-                                              cekResult.contract.sisa,
-                                            cekResult.contract.sisa
+                                            selectedDetail.contract.cicilanPerBulan ||
+                                              selectedDetail.contract.sisa,
+                                            selectedDetail.contract.sisa
                                           )
                                         )
                                       )
                                     }
                                     className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-100"
                                   >
-                                    1x Cicilan ({rupiah(Math.min(cekResult.contract.cicilanPerBulan, cekResult.contract.sisa))})
+                                    1x Cicilan ({rupiah(Math.min(selectedDetail.contract.cicilanPerBulan, selectedDetail.contract.sisa))})
                                   </button>
                                   <button
                                     type="button"
-                                    onClick={() => setPayJumlah(String(cekResult.contract.sisa))}
+                                    onClick={() => setPayJumlah(String(selectedDetail.contract.sisa))}
                                     className="rounded-lg border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-900 hover:bg-amber-100"
                                   >
                                     Lunasi Sisa
@@ -1073,10 +1054,10 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                           )}
 
                         {/* Pending / Recent Confirmations */}
-                        {cekResult.riwayatKonfirmasi.length > 0 && (
+                        {selectedDetail.riwayatKonfirmasi.length > 0 && (
                           <div className="space-y-1.5 rounded-2xl border border-slate-200 bg-slate-50/70 p-3 text-xs">
                             <p className="font-bold text-slate-800">Status Konfirmasi Setoran</p>
-                            {cekResult.riwayatKonfirmasi.slice(0, 4).map((k) => (
+                            {selectedDetail.riwayatKonfirmasi.slice(0, 4).map((k) => (
                               <div
                                 key={k.idKonfirmasi}
                                 className="flex items-center justify-between gap-2 rounded-lg bg-white px-2.5 py-2 text-[11px] ring-1 ring-slate-200/80"
@@ -1108,12 +1089,12 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                         {/* Confirmed Installment History */}
                         <div className="space-y-1.5 rounded-2xl border border-slate-200 bg-white p-3 text-xs">
                           <p className="font-bold text-slate-800">Riwayat Cicilan Terverifikasi</p>
-                          {cekResult.riwayatAngsuran.length === 0 ? (
+                          {selectedDetail.riwayatAngsuran.length === 0 ? (
                             <p className="py-2 text-center text-[11px] text-slate-400">
                               Belum ada cicilan yang terverifikasi.
                             </p>
                           ) : (
-                            cekResult.riwayatAngsuran.map((a) => (
+                            selectedDetail.riwayatAngsuran.map((a) => (
                               <div
                                 key={a.idAngsuran}
                                 className="flex items-center justify-between border-b border-slate-100 py-1.5 text-[11px] last:border-none"
@@ -1279,185 +1260,79 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                     </div>
                   )}
 
-                {/* Role Sign-In or Member Registration */}
+                {/* Role Sign-In */}
                 {dataset && !isLoadingSheet && (
-                  <>
-                    {mode === 'login' ? (
-                      <form onSubmit={handleLoginSubmit} className="space-y-3.5">
-                        <div>
-                          <label className="mb-1 block text-xs font-semibold text-slate-700">
-                            Username
-                          </label>
-                          <input
-                            type="text"
-                            required
-                            value={username}
-                            onChange={(e) => setUsername(e.target.value)}
-                            placeholder="Masukkan username"
-                            className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900"
-                          />
-                        </div>
+                  <form onSubmit={handleLoginSubmit} className="space-y-3.5">
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">
+                        Username
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={username}
+                        onChange={(e) => setUsername(e.target.value)}
+                        placeholder="Masukkan username"
+                        className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900"
+                      />
+                    </div>
 
-                        <div>
-                          <label className="mb-1 block text-xs font-semibold text-slate-700">
-                            Password / PIN
-                          </label>
-                          <input
-                            type="password"
-                            required
-                            value={password}
-                            onChange={(e) => setPassword(e.target.value)}
-                            placeholder="Masukkan password"
-                            className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900"
-                          />
-                        </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">
+                        Password / PIN
+                      </label>
+                      <input
+                        type="password"
+                        required
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="Masukkan password"
+                        className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900"
+                      />
+                    </div>
 
-                        {quickUsers.length > 0 && (
-                          <div>
-                            <p className="mb-1.5 text-[11px] font-medium text-slate-400">
-                              Pilih cepat akun:
-                            </p>
-                            <div className="flex flex-wrap gap-1.5">
-                              {quickUsers.slice(0, 6).map((u) => (
-                                <button
-                                  key={u.username}
-                                  type="button"
-                                  onClick={() => setUsername(u.username)}
-                                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                                    username === u.username
-                                      ? 'border-[#1E5B2A] bg-[#EAF4EC] text-[#1E5B2A]'
-                                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-                                  }`}
-                                >
-                                  {u.nama}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-
-                        {loginError && (
-                          <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
-                            {loginError}
-                          </div>
-                        )}
-
-                        <button
-                          type="submit"
-                          className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#1E5B2A] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#154620]"
-                        >
-                          Masuk
-                          <ArrowRight className="h-4 w-4" />
-                        </button>
-
-                        <div className="pt-1 text-center">
-                          <button
-                            type="button"
-                            onClick={() => setMode('register')}
-                            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1E5B2A] hover:underline"
-                          >
-                            <UserPlus className="h-3.5 w-3.5" />
-                            Daftar Anggota Baru
-                          </button>
-                        </div>
-                      </form>
-                    ) : (
-                      <form onSubmit={handleRegisterSubmit} className="space-y-3">
-                        <p className="text-sm font-bold text-slate-900">
-                          Daftar Anggota Baru
+                    {quickUsers.length > 0 && (
+                      <div>
+                        <p className="mb-1.5 text-[11px] font-medium text-slate-400">
+                          Pilih cepat akun:
                         </p>
-
-                        <div>
-                          <label className="mb-1 block text-xs font-semibold text-slate-700">
-                            Nama Lengkap
-                          </label>
-                          <input
-                            type="text"
-                            required
-                            value={regNama}
-                            onChange={(e) => setRegNama(e.target.value)}
-                            className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                          />
+                        <div className="flex flex-wrap gap-1.5">
+                          {quickUsers.slice(0, 6).map((u) => (
+                            <button
+                              key={u.username}
+                              type="button"
+                              onClick={() => setUsername(u.username)}
+                              className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                                username === u.username
+                                  ? 'border-[#1E5B2A] bg-[#EAF4EC] text-[#1E5B2A]'
+                                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                              }`}
+                            >
+                              {u.nama}
+                            </button>
+                          ))}
                         </div>
-
-                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                          <div>
-                            <label className="mb-1 block text-xs font-semibold text-slate-700">
-                              No HP / WhatsApp
-                            </label>
-                            <input
-                              type="tel"
-                              required
-                              value={regNohp}
-                              onChange={(e) => setRegNohp(e.target.value)}
-                              placeholder="0812..."
-                              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                            />
-                          </div>
-                          <div>
-                            <label className="mb-1 block text-xs font-semibold text-slate-700">
-                              Alamat
-                            </label>
-                            <input
-                              type="text"
-                              value={regAlamat}
-                              onChange={(e) => setRegAlamat(e.target.value)}
-                              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                            />
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                          <div>
-                            <label className="mb-1 block text-xs font-semibold text-slate-700">
-                              Username
-                            </label>
-                            <input
-                              type="text"
-                              required
-                              value={regUsername}
-                              onChange={(e) => setRegUsername(e.target.value)}
-                              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                            />
-                          </div>
-                          <div>
-                            <label className="mb-1 block text-xs font-semibold text-slate-700">
-                              Password
-                            </label>
-                            <input
-                              type="password"
-                              required
-                              value={regPassword}
-                              onChange={(e) => setRegPassword(e.target.value)}
-                              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                            />
-                          </div>
-                        </div>
-
-                        {loginError && (
-                          <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
-                            {loginError}
-                          </div>
-                        )}
-
-                        <div className="flex items-center gap-2.5 pt-1">
-                          <button
-                            type="button"
-                            onClick={() => setMode('login')}
-                            className="min-h-[44px] flex-1 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-                          >
-                            Kembali
-                          </button>
-                          <button
-                            type="submit"
-                            className="min-h-[44px] flex-1 rounded-xl bg-[#1E5B2A] px-4 py-2 text-sm font-semibold text-white hover:bg-[#154620]"
-                          >
-                            Daftar
-                          </button>
-                        </div>
-                      </form>
+                      </div>
                     )}
-                  </>
+
+                    {loginError && (
+                      <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                        {loginError}
+                      </div>
+                    )}
+
+                    <button
+                      type="submit"
+                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#1E5B2A] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#154620]"
+                    >
+                      Masuk
+                      <ArrowRight className="h-4 w-4" />
+                    </button>
+
+                    <p className="pt-1 text-center text-[11px] text-slate-500">
+                      Pendaftaran anggota baru hanya melalui Administrator KSP SENTRA.
+                    </p>
+                  </form>
                 )}
               </div>
             )}

@@ -835,7 +835,7 @@ export async function executePortalRefresh(params: {
   };
 }
 
-export async function executePortalRegister(params: {
+export async function executePortalRegister(_params: {
   spreadsheetId?: string;
   nama?: string;
   alamat?: string;
@@ -843,50 +843,11 @@ export async function executePortalRegister(params: {
   username?: string;
   password?: string;
 }) {
-  const spreadsheetId = extractSpreadsheetId(params.spreadsheetId);
-  const nama = String(params.nama || '').trim();
-  const alamat = String(params.alamat || '').trim();
-  const nohp = String(params.nohp || '').trim();
-  const username = String(params.username || '').trim();
-  const password = String(params.password || '').trim();
-
-  if (!nama || !nohp || !username || !password) {
-    return { status: 400, body: { error: 'Nama, No HP, Username, dan Password wajib diisi.' } };
-  }
-
-  const dataset = await loadAllFinanceDataServer(spreadsheetId);
-  const exists = dataset.users.some((u) => u.username === username);
-  if (exists) {
-    return { status: 409, body: { error: 'Username sudah digunakan. Pilih username lain.' } };
-  }
-
-  const token = await getServiceAccountAccessToken();
-  const newId = 'AGT-' + Date.now();
-  const now = new Date().toISOString().slice(0, 16).replace('T', ' ');
-
-  await appendRowServer(spreadsheetId, token, 'Anggota', [
-    newId,
-    nama,
-    alamat,
-    nohp,
-    now,
-    'Aktif',
-  ]);
-  await appendRowServer(spreadsheetId, token, 'Users', [
-    username,
-    password,
-    nama,
-    'Anggota',
-    'Aktif',
-    newId,
-  ]);
-
   return {
-    status: 200,
+    status: 403,
     body: {
-      success: true,
-      idAnggota: newId,
-      username,
+      error:
+        'Pendaftaran anggota mandiri dinonaktifkan. Pendaftaran anggota baru harus melalui Administrator KSP SENTRA.',
     },
   };
 }
@@ -981,63 +942,70 @@ export async function executePortalNonAnggotaLookup(params: {
   nohp?: string;
 }) {
   const spreadsheetId = extractSpreadsheetId(params.spreadsheetId);
-  const idInput = String(params.idPembiayaan || '').trim().toUpperCase();
   const phoneInput = normalizePhoneDigits(String(params.nohp || ''));
 
-  if (!idInput || phoneInput.length < 8) {
+  if (phoneInput.length < 8) {
     return {
       status: 400,
-      body: { error: 'Masukkan No. Kontrak (PBN-...) dan No. HP/WhatsApp terdaftar.' },
+      body: { error: 'Masukkan No. HP / WhatsApp yang terdaftar saat pengajuan.' },
     };
   }
 
   const dataset = await loadAllFinanceDataServer(spreadsheetId);
-  const matched = dataset.pembiayaanNonAnggota.find(
-    (item) =>
-      item.idPembiayaan.toUpperCase() === idInput &&
-      normalizePhoneDigits(item.nohp) === phoneInput
+  const matchedList = dataset.pembiayaanNonAnggota.filter(
+    (item) => normalizePhoneDigits(item.nohp) === phoneInput
   );
 
-  if (!matched) {
+  if (matchedList.length === 0) {
     return {
       status: 404,
       body: {
         error:
-          'Data pembiayaan tidak ditemukan. Pastikan No. Kontrak (PBN-...) dan No. HP/WA sesuai saat pengajuan.',
+          'Data pengajuan atau cicilan tidak ditemukan. Pastikan No. HP / WhatsApp sesuai saat pengajuan.',
       },
     };
   }
 
-  const cicilanPerBulan = Math.round(matched.totalPembiayaan / Math.max(matched.tenor, 1));
-  const riwayatAngsuran = dataset.angsuranNonAnggota
-    .filter((a) => a.idPembiayaan === matched.idPembiayaan)
+  const statusOrder: Record<string, number> = {
+    Berjalan: 0,
+    Menunggu: 1,
+    Lunas: 2,
+    Ditolak: 3,
+  };
+
+  const sorted = matchedList
     .slice()
     .reverse()
-    .map((a) => ({
-      idAngsuran: a.idAngsuran,
-      tanggal: a.tanggal,
-      angsuranKe: a.angsuranKe,
-      jumlah: a.jumlah,
-      sisa: a.sisa,
-    }));
+    .sort((a, b) => (statusOrder[a.status] ?? 4) - (statusOrder[b.status] ?? 4));
 
-  const riwayatKonfirmasi = dataset.konfirmasiNonAnggota
-    .filter((k) => k.idPembiayaan === matched.idPembiayaan)
-    .slice()
-    .reverse()
-    .map((k) => ({
-      idKonfirmasi: k.idKonfirmasi,
-      tanggal: k.tanggal,
-      jumlah: k.jumlah,
-      metodeBayar: k.metodeBayar,
-      keterangan: k.keterangan,
-      status: k.status,
-    }));
+  const contracts = sorted.map((matched) => {
+    const cicilanPerBulan = Math.round(matched.totalPembiayaan / Math.max(matched.tenor, 1));
+    const riwayatAngsuran = dataset.angsuranNonAnggota
+      .filter((a) => a.idPembiayaan === matched.idPembiayaan)
+      .slice()
+      .reverse()
+      .map((a) => ({
+        idAngsuran: a.idAngsuran,
+        tanggal: a.tanggal,
+        angsuranKe: a.angsuranKe,
+        jumlah: a.jumlah,
+        sisa: a.sisa,
+      }));
 
-  return {
-    status: 200,
-    body: {
-      success: true,
+    const riwayatKonfirmasi = dataset.konfirmasiNonAnggota
+      .filter((k) => k.idPembiayaan === matched.idPembiayaan)
+      .slice()
+      .reverse()
+      .map((k) => ({
+        idKonfirmasi: k.idKonfirmasi,
+        tanggal: k.tanggal,
+        jumlah: k.jumlah,
+        metodeBayar: k.metodeBayar,
+        keterangan: k.keterangan,
+        status: k.status,
+      }));
+
+    return {
       contract: {
         idPembiayaan: matched.idPembiayaan,
         tanggal: matched.tanggal,
@@ -1052,6 +1020,15 @@ export async function executePortalNonAnggotaLookup(params: {
       },
       riwayatAngsuran,
       riwayatKonfirmasi,
+    };
+  });
+
+  return {
+    status: 200,
+    body: {
+      success: true,
+      namaPemohon: sorted[0].namaPemohon,
+      contracts,
     },
   };
 }
