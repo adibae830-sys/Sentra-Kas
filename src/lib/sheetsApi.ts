@@ -344,6 +344,29 @@ function toNumber(val: unknown): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+function normalizePhoneRead(raw: unknown): string {
+  const trimmed = String(raw || '')
+    .trim()
+    .replace(/^'+/, '');
+  if (!trimmed) return '';
+  if (/^8\d{7,14}$/.test(trimmed)) {
+    return '0' + trimmed;
+  }
+  return trimmed;
+}
+
+function sanitizeSheetValues(values: (string | number)[]): (string | number)[] {
+  return values.map((val) => {
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      if (/^(0\d+|\+\d[\d\s-]*)$/.test(trimmed)) {
+        return `'${trimmed}`;
+      }
+    }
+    return val;
+  });
+}
+
 export async function loadAllFinanceData(
   spreadsheetId: string,
   token: string
@@ -421,7 +444,7 @@ export async function loadAllFinanceData(
       id: String(r[0] || '').trim(),
       nama: String(r[1] || '').trim(),
       alamat: String(r[2] || '').trim(),
-      nohp: String(r[3] || '').trim(),
+      nohp: normalizePhoneRead(r[3]),
       tanggal: String(r[4] || '').trim(),
       status: String(r[5] || 'Aktif').trim(),
       rowIndex: idx + 2,
@@ -511,7 +534,7 @@ export async function loadAllFinanceData(
       periode: String(r[2] || '').trim(),
       idAnggota: String(r[3] || '').trim(),
       nama: String(r[4] || '').trim(),
-      nohp: String(r[5] || '').trim(),
+      nohp: normalizePhoneRead(r[5]),
       tipe: String(r[6] || '').trim(),
       status: String(r[7] || '').trim(),
       ringkasan: String(r[8] || '').trim(),
@@ -566,7 +589,7 @@ export async function loadAllFinanceData(
       idPembiayaan: String(r[0] || '').trim(),
       tanggal: String(r[1] || '').trim(),
       namaPemohon: String(r[2] || '').trim(),
-      nohp: String(r[3] || '').trim(),
+      nohp: normalizePhoneRead(r[3]),
       namaBarang: String(r[4] || '').trim(),
       hargaBarang: toNumber(r[5]),
       marginPersen: toNumber(r[6]) || 20,
@@ -601,7 +624,7 @@ export async function loadAllFinanceData(
       tanggal: String(r[1] || '').trim(),
       idPembiayaan: String(r[2] || '').trim(),
       namaPemohon: String(r[3] || '').trim(),
-      nohp: String(r[4] || '').trim(),
+      nohp: normalizePhoneRead(r[4]),
       jumlah: toNumber(r[5]),
       metodeBayar: String(r[6] || 'Transfer Bank').trim(),
       keterangan: String(r[7] || '').trim(),
@@ -650,7 +673,7 @@ export async function appendRow(
   )}/values/${encodeURIComponent(`${sheetName}!A1`)}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`;
   return sheetsFetch(url, token, {
     method: 'POST',
-    body: JSON.stringify({ values: [values] }),
+    body: JSON.stringify({ values: [sanitizeSheetValues(values)] }),
   });
 }
 
@@ -676,7 +699,7 @@ export async function updateRowValues(
   )}/values/${encodeURIComponent(range)}?valueInputOption=USER_ENTERED`;
   return sheetsFetch(url, token, {
     method: 'PUT',
-    body: JSON.stringify({ values: [values] }),
+    body: JSON.stringify({ values: [sanitizeSheetValues(values)] }),
   });
 }
 
