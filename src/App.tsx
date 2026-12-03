@@ -3239,8 +3239,6 @@ export default function App() {
           isGoogleSigningIn={isGoogleSigningIn}
           serviceAccountConfigured={serviceAccountConfigured}
           isPortalSubmitting={isPortalSubmitting}
-          spreadsheetInput={spreadsheetInput}
-          onSpreadsheetInputChange={setSpreadsheetInput}
           onGoogleLogin={handleGoogleLogin}
           onGoogleLogout={handleGoogleLogout}
           savedSession={savedSession}
@@ -3378,7 +3376,7 @@ export default function App() {
             </nav>
 
             <div className="mx-3 space-y-1.5 border-t border-white/12 pt-3 pb-4">
-              {canQuickRecord && (
+              {sessionUser.role === 'Administrator' && (
                 <a
                   href={`https://docs.google.com/spreadsheets/d/${activeSpreadsheetId}/edit`}
                   target="_blank"
@@ -3488,10 +3486,10 @@ export default function App() {
 
               <div
                 className={`mt-4 grid gap-2.5 border-t border-slate-100 pt-4 ${
-                  canQuickRecord ? 'grid-cols-2' : 'grid-cols-1'
+                  sessionUser.role === 'Administrator' ? 'grid-cols-2' : 'grid-cols-1'
                 }`}
               >
-                {canQuickRecord && (
+                {sessionUser.role === 'Administrator' && (
                   <a
                     href={`https://docs.google.com/spreadsheets/d/${activeSpreadsheetId}/edit`}
                     target="_blank"
@@ -4610,7 +4608,7 @@ export default function App() {
 
               <div
                 className={`rounded-2xl border border-slate-200/90 bg-white p-6 shadow-xs ${
-                  canQuickRecord ? 'lg:col-span-6' : 'lg:col-span-12'
+                  sessionUser.role === 'Administrator' ? 'lg:col-span-6' : 'lg:col-span-12'
                 }`}
               >
                 <h3 className="font-editorial text-lg font-bold text-slate-900">
@@ -4666,7 +4664,7 @@ export default function App() {
                 </form>
               </div>
 
-              {canQuickRecord && (
+              {sessionUser.role === 'Administrator' && (
                 <div className="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-xs lg:col-span-6">
                   <h3 className="font-editorial text-lg font-bold text-slate-900">
                     Koneksi Spreadsheet Database

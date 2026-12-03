@@ -4,13 +4,10 @@ import {
   Building2,
   Check,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   Clock,
   Copy,
   CreditCard,
   Download,
-  ExternalLink,
   FileSpreadsheet,
   Lock,
   LogOut,
@@ -23,7 +20,6 @@ import {
 } from 'lucide-react';
 import { User } from 'firebase/auth';
 import { formatTanggalId, rupiah } from '../lib/financeEngine';
-import { extractSpreadsheetId } from '../lib/sheetsApi';
 import { AppUser, FinanceDataset, NonAnggotaLookupResult } from '../types/finance';
 import { CurrencyInput } from './CurrencyInput';
 import { GoogleSignInButton } from './GoogleSignInButton';
@@ -49,8 +45,6 @@ interface AuthGateProps {
   isGoogleSigningIn: boolean;
   serviceAccountConfigured: boolean;
   isPortalSubmitting: boolean;
-  spreadsheetInput: string;
-  onSpreadsheetInputChange: (val: string) => void;
   onGoogleLogin: (forceAccountPicker?: boolean) => void;
   onGoogleLogout: () => void;
   savedSession: SavedAppSessionHint | null;
@@ -94,8 +88,6 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   isGoogleSigningIn,
   serviceAccountConfigured,
   isPortalSubmitting,
-  spreadsheetInput,
-  onSpreadsheetInputChange,
   onGoogleLogin,
   onGoogleLogout,
   savedSession,
@@ -123,7 +115,6 @@ export const AuthGate: React.FC<AuthGateProps> = ({
 
   const [mode, setMode] = useState<'login' | 'nonAnggota' | 'cekCicilan'>(initialMode);
   const [preferGoogleAuth, setPreferGoogleAuth] = useState(false);
-  const [showSheetSettings, setShowSheetSettings] = useState(false);
 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -157,7 +148,6 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   const [copiedRek, setCopiedRek] = useState(false);
   const [showQrisPreview, setShowQrisPreview] = useState(false);
 
-  const resolvedId = extractSpreadsheetId(spreadsheetInput);
   const missingCoreTabs = dataset
     ? ['Users', 'Anggota', 'KasMasuk', 'KasKeluar', 'Pinjaman', 'Angsuran'].filter(
         (t) => !dataset.availableTabs.includes(t)
@@ -1337,57 +1327,6 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               </div>
             )}
 
-            {/* Collapsible Spreadsheet Settings */}
-            <div className="mt-5 border-t border-slate-100 pt-3.5">
-              <button
-                type="button"
-                onClick={() => setShowSheetSettings((prev) => !prev)}
-                className="flex w-full items-center justify-between text-xs font-medium text-slate-500 hover:text-slate-800"
-              >
-                <span className="inline-flex items-center gap-1.5">
-                  <Lock className="h-3 w-3 text-[#1E5B2A]" />
-                  Pengaturan Buku Kas (Spreadsheet)
-                </span>
-                {showSheetSettings ? (
-                  <ChevronUp className="h-3.5 w-3.5" />
-                ) : (
-                  <ChevronDown className="h-3.5 w-3.5" />
-                )}
-              </button>
-
-              {showSheetSettings && (
-                <div className="mt-3 space-y-2.5 rounded-xl border border-slate-200 bg-[#F8FAFC] p-3">
-                  <label
-                    htmlFor="sheet-url-input"
-                    className="block text-[11px] font-semibold text-slate-600"
-                  >
-                    Tautan atau ID Google Spreadsheet
-                  </label>
-                  <input
-                    id="sheet-url-input"
-                    type="text"
-                    value={spreadsheetInput}
-                    onChange={(e) => onSpreadsheetInputChange(e.target.value)}
-                    placeholder="https://docs.google.com/spreadsheets/d/..."
-                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-800"
-                  />
-                  <div className="flex items-center justify-between gap-2 text-[11px]">
-                    <span className="truncate font-mono text-slate-400">
-                      ID: {resolvedId}
-                    </span>
-                    <a
-                      href={`https://docs.google.com/spreadsheets/d/${resolvedId}/edit`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex shrink-0 items-center gap-1 font-semibold text-[#1E5B2A] hover:underline"
-                    >
-                      <ExternalLink className="h-3 w-3" />
-                      Buka Sheet
-                    </a>
-                  </div>
-                </div>
-              )}
-            </div>
           </div>
         </main>
       </div>
